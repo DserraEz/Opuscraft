@@ -1,0 +1,6 @@
+{
+  "name": "OpusCraft",
+  "description": "Plataforma inteligente de criação de cortes com IA, legendas sincronizadas e exportação MP4 validada.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

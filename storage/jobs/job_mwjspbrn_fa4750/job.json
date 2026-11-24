@@ -1,0 +1,57 @@
+{
+  "id": "job_mwjspbrn_fa4750",
+  "createdAt": "2026-11-16T21:48:33.200Z",
+  "updatedAt": "2026-11-16T21:48:50.508Z",
+  "sourceType": "upload",
+  "sourcePath": "/app/applet/storage/jobs/job_mwjspbrn_fa4750/source.mp4",
+  "sourceMeta": {
+    "filename": "source.mp4",
+    "originalName": "video_teste_opuscraft.mp4",
+    "mimeType": "video/mp4",
+    "sizeBytes": 749597,
+    "durationSec": 54.02,
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "videoCodec": "h264",
+    "audioCodec": "aac",
+    "hasAudio": true,
+    "bitrate": 111002
+  },
+  "config": {
+    "minDuration": 15,
+    "maxDuration": 30,
+    "customDuration": null,
+    "clipCount": 3,
+    "aspectRatio": "9:16",
+    "framingMode": "cover",
+    "subtitleStyle": {
+      "enabled": true,
+      "preset": "viral",
+      "fontFamily": "Liberation Sans",
+      "fontSize": 24,
+      "primaryColor": "#FFFFFF",
+      "highlightColor": "#A855F7",
+      "backgroundColor": "#090A0F",
+      "position": "bottom",
+      "uppercase": false
+    }
+  },
+  "status": "failed",
+  "stage": {
+    "id": "error",
+    "stepNumber": 3,
+    "label": "Falha no processamento",
+    "detail": "Falha na comunicação com a IA: {\"error\":{\"code\":503,\"message\":\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\",\"status\":\"UNAVAILABLE\"}}",
+    "progress": 28
+  },
+  "fullTranscript": "",
+  "globalSubtitles": [],
+  "clips": [],
+  "error": {
+    "code": "PIPELINE_ERROR",
+    "message": "Falha na comunicação com a IA: {\"error\":{\"code\":503,\"message\":\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\",\"status\":\"UNAVAILABLE\"}}",
+    "retryable": true
+  },
+  "audioPath": "/app/applet/storage/jobs/job_mwjspbrn_fa4750/audio_track.mp3"
+}

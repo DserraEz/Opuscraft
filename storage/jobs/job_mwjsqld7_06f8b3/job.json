@@ -1,0 +1,207 @@
+{
+  "id": "job_mwjsqld7_06f8b3",
+  "createdAt": "2026-11-16T21:49:32.294Z",
+  "updatedAt": "2026-11-16T21:51:01.662Z",
+  "sourceType": "upload",
+  "sourcePath": "/app/applet/storage/jobs/job_mwjsqld7_06f8b3/source.mp4",
+  "sourceMeta": {
+    "filename": "source.mp4",
+    "originalName": "video_teste_opuscraft.mp4",
+    "mimeType": "video/mp4",
+    "sizeBytes": 749597,
+    "durationSec": 54.02,
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "videoCodec": "h264",
+    "audioCodec": "aac",
+    "hasAudio": true,
+    "bitrate": 111002
+  },
+  "config": {
+    "minDuration": 15,
+    "maxDuration": 30,
+    "customDuration": null,
+    "clipCount": 3,
+    "aspectRatio": "9:16",
+    "framingMode": "cover",
+    "subtitleStyle": {
+      "enabled": true,
+      "preset": "viral",
+      "fontFamily": "Liberation Sans",
+      "fontSize": 24,
+      "primaryColor": "#FFFFFF",
+      "highlightColor": "#A855F7",
+      "backgroundColor": "#090A0F",
+      "position": "bottom",
+      "uppercase": false
+    }
+  },
+  "status": "completed",
+  "stage": {
+    "id": "ready",
+    "stepNumber": 9,
+    "label": "Disponibilizando downloads",
+    "detail": "3 corte(s) validado(s) e pronto(s) para pré-visualização e download.",
+    "progress": 100
+  },
+  "fullTranscript": "",
+  "globalSubtitles": [],
+  "clips": [
+    {
+      "id": "clip_1_5f0b95",
+      "index": 1,
+      "title": "Corte Teste Legendado",
+      "description": "Uma visão calma e relaxante para o seu dia. Aprecie o momento.",
+      "justification": "O vídeo apresenta uma atmosfera visualmente tranquila e esteticamente agradável que funciona bem como um fundo relaxante ou para vídeos de meditação/foco, mantendo o espectador engajado pela calma da cena.",
+      "transcript": "",
+      "startTime": 0,
+      "endTime": 18,
+      "durationSec": 18,
+      "aspectRatio": "9:16",
+      "framing": {
+        "mode": "cover",
+        "panX": 0,
+        "panY": 0
+      },
+      "subtitleStyle": {
+        "enabled": true,
+        "preset": "viral",
+        "fontFamily": "Liberation Sans",
+        "fontSize": 26,
+        "primaryColor": "#FFFFFF",
+        "highlightColor": "#A855F7",
+        "backgroundColor": "#090A0F",
+        "position": "bottom",
+        "uppercase": false
+      },
+      "subtitles": [
+        {
+          "id": "sub_1",
+          "start": 0.2,
+          "end": 4.5,
+          "text": "Legenda sincronizada no OpusCraft",
+          "keywords": [
+            "OpusCraft"
+          ]
+        },
+        {
+          "id": "sub_2",
+          "start": 4.6,
+          "end": 9,
+          "text": "Exportação MP4 validada com FFprobe",
+          "keywords": [
+            "FFprobe"
+          ]
+        }
+      ],
+      "status": "ready",
+      "renderProgress": 100,
+      "outputFilename": "clip_1.mp4",
+      "updatedAt": 1794865861662,
+      "validation": {
+        "valid": true,
+        "exists": true,
+        "sizeBytes": 263501,
+        "durationSec": 18.07,
+        "width": 1080,
+        "height": 1920,
+        "videoCodec": "h264",
+        "audioCodec": "aac",
+        "moovValid": true,
+        "checkedAt": "2026-11-16T21:51:01.454Z"
+      }
+    },
+    {
+      "id": "clip_2_bc2f4c",
+      "index": 2,
+      "title": "Foco na beleza visual",
+      "description": "Momentos de contemplação e beleza. Sinta a tranquilidade.",
+      "justification": "Este segmento mantém o ritmo constante e visual, ideal para conteúdos de 'aesthetic' que costumam performar bem em plataformas de vídeo curto devido à sua alta qualidade visual.",
+      "transcript": "",
+      "startTime": 18,
+      "endTime": 36,
+      "durationSec": 18,
+      "aspectRatio": "9:16",
+      "framing": {
+        "mode": "cover",
+        "panX": 0,
+        "panY": 0
+      },
+      "subtitleStyle": {
+        "enabled": true,
+        "preset": "viral",
+        "fontFamily": "Liberation Sans",
+        "fontSize": 24,
+        "primaryColor": "#FFFFFF",
+        "highlightColor": "#A855F7",
+        "backgroundColor": "#090A0F",
+        "position": "bottom",
+        "uppercase": false
+      },
+      "subtitles": [],
+      "status": "ready",
+      "renderProgress": 100,
+      "outputFilename": "clip_2.mp4",
+      "updatedAt": 1794865835450,
+      "validation": {
+        "valid": true,
+        "exists": true,
+        "sizeBytes": 292854,
+        "durationSec": 18.07,
+        "width": 1080,
+        "height": 1920,
+        "videoCodec": "h264",
+        "audioCodec": "aac",
+        "moovValid": true,
+        "checkedAt": "2026-11-16T21:50:47.754Z"
+      }
+    },
+    {
+      "id": "clip_3_c0c894",
+      "index": 3,
+      "title": "Momento final de relaxamento",
+      "description": "Feche os olhos e respire. Um pequeno intervalo na sua rotina.",
+      "justification": "Este corte final fecha o vídeo de forma harmoniosa, proporcionando uma conclusão satisfatória para o espectador e reforçando a sensação de bem-estar contida no material audiovisual.",
+      "transcript": "",
+      "startTime": 36,
+      "endTime": 54.02,
+      "durationSec": 18.02,
+      "aspectRatio": "9:16",
+      "framing": {
+        "mode": "cover",
+        "panX": 0,
+        "panY": 0
+      },
+      "subtitleStyle": {
+        "enabled": true,
+        "preset": "viral",
+        "fontFamily": "Liberation Sans",
+        "fontSize": 24,
+        "primaryColor": "#FFFFFF",
+        "highlightColor": "#A855F7",
+        "backgroundColor": "#090A0F",
+        "position": "bottom",
+        "uppercase": false
+      },
+      "subtitles": [],
+      "status": "ready",
+      "renderProgress": 100,
+      "outputFilename": "clip_3.mp4",
+      "updatedAt": 1794865847554,
+      "validation": {
+        "valid": true,
+        "exists": true,
+        "sizeBytes": 284319,
+        "durationSec": 18.1,
+        "width": 1080,
+        "height": 1920,
+        "videoCodec": "h264",
+        "audioCodec": "aac",
+        "moovValid": true,
+        "checkedAt": "2026-11-16T21:50:47.960Z"
+      }
+    }
+  ],
+  "audioPath": "/app/applet/storage/jobs/job_mwjsqld7_06f8b3/audio_track.mp3"
+}

@@ -1,0 +1,76 @@
+{
+  "id": "job_mwjtkh85_7b6011",
+  "createdAt": "2026-11-16T22:12:46.518Z",
+  "updatedAt": "2026-11-16T22:14:06.436Z",
+  "sourceType": "upload",
+  "sourcePath": "/app/applet/storage/jobs/job_mwjtkh85_7b6011/source.mp4",
+  "sourceMeta": {
+    "filename": "source.mp4",
+    "originalName": "podcast_longo_10min.mp4",
+    "mimeType": "video/mp4",
+    "sizeBytes": 7214350,
+    "durationSec": 600.02,
+    "width": 1280,
+    "height": 720,
+    "aspectRatioLabel": "16:9 (Horizontal)",
+    "rotation": 0,
+    "fps": 10,
+    "videoCodec": "h264",
+    "audioCodec": "aac",
+    "hasAudio": true,
+    "bitrate": 96187
+  },
+  "config": {
+    "clipDurationSec": 30,
+    "minDuration": 20,
+    "maxDuration": 35,
+    "customDuration": 30,
+    "clipCount": 10,
+    "selectionMode": "smart",
+    "aspectRatio": "9:16",
+    "framing": {
+      "mode": "closeup",
+      "zoom": 1.15,
+      "cropTop": 0.06,
+      "cropBottom": 0.06,
+      "panX": 0,
+      "panY": -0.05,
+      "fitWithBlur": false
+    },
+    "subtitleStyle": {
+      "enabled": true,
+      "preset": "viral",
+      "fontFamily": "Liberation Sans",
+      "fontSize": 24,
+      "primaryColor": "#FFFFFF",
+      "highlightColor": "#A855F7",
+      "backgroundColor": "#090A0F",
+      "position": "bottom",
+      "uppercase": false
+    }
+  },
+  "status": "failed",
+  "stage": {
+    "id": "error",
+    "stepNumber": 4,
+    "label": "Falha no processamento",
+    "detail": "Limite de requisições da API Gemini atingido (429). Aguarde alguns instantes e tente novamente.",
+    "progress": 38
+  },
+  "batchStats": {
+    "total": 0,
+    "completed": 0,
+    "rendering": 0,
+    "pending": 0,
+    "failed": 0
+  },
+  "fullTranscript": "",
+  "globalSubtitles": [],
+  "clips": [],
+  "error": {
+    "code": "PIPELINE_ERROR",
+    "message": "Limite de requisições da API Gemini atingido (429). Aguarde alguns instantes e tente novamente.",
+    "retryable": true
+  },
+  "audioPath": "/app/applet/storage/jobs/job_mwjtkh85_7b6011/audio_track.mp3"
+}

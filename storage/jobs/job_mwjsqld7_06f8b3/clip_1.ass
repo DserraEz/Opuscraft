@@ -1,0 +1,15 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Liberation Sans,74,&H00FFFFFF,&H00F755A8,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,1,2,86,86,250,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.20,0:00:04.50,Default,,0,0,0,,Legenda sincronizada no {\c&HF755A8&\b1}OpusCraft{\c&HFFFFFF&\b0}
+Dialogue: 0,0:00:04.59,0:00:09.00,Default,,0,0,0,,Exportação MP4 validada com {\c&HF755A8&\b1}FFprobe{\c&HFFFFFF&\b0}

@@ -1,0 +1,32 @@
+{
+  "uploadId": "upl_mwr40nfn_5585e58a",
+  "sessionToken": "d0a5d989533404a6d0d75a1e153b2630e1c5ba1f21fe9a2047e916fb59353708",
+  "filename": "editor_test_source.mp4",
+  "mimeType": "video/mp4",
+  "fileSize": 312711,
+  "chunkSize": 5242880,
+  "totalChunks": 1,
+  "status": "ready",
+  "assemblyProgress": 100,
+  "detail": "Vídeo montado, íntegro (SHA-256) e validado via FFprobe.",
+  "createdAt": "2026-11-22T00:39:40.451Z",
+  "updatedAt": "2026-11-22T00:39:40.615Z",
+  "assembledFileSha256": "6002db2f985bd3db9c2b1b408b832346cc9555d9edb67aec9718845895c6aeef",
+  "stagedId": "stg_mwr40ngc_fcc484d8",
+  "metadata": {
+    "filename": "stg_mwr40ngc_fcc484d8.mp4",
+    "originalName": "editor_test_source.mp4",
+    "mimeType": "video/mp4",
+    "sizeBytes": 312711,
+    "durationSec": 12,
+    "width": 1280,
+    "height": 720,
+    "aspectRatioLabel": "16:9 (Horizontal)",
+    "rotation": 0,
+    "fps": 30,
+    "videoCodec": "h264",
+    "audioCodec": "aac",
+    "hasAudio": true,
+    "bitrate": 208474
+  }
+}
