@@ -14,6 +14,8 @@ interface MobilePreviewFrameProps {
   videoRef?: React.RefObject<HTMLVideoElement | null>;
   aspectRatio: AspectRatioOption;
   framing: ClipFraming;
+  bannerTitle?: string;
+  coverImageUrl?: string;
   subtitles?: SubtitleSegment[];
   subtitleStyle?: SubtitleStyle;
   textOverlays?: TextOverlayItem[];
@@ -35,11 +37,35 @@ function getOverlayFontStack(fontFamily: SubtitleFont): string {
   return '"Plus Jakarta Sans", "Liberation Sans", sans-serif';
 }
 
+function formatBannerPreviewText(rawTitle?: string): {
+  text: string;
+  fontSizePx: number;
+} {
+  const cleaned = (rawTitle || 'TÍTULO DO CORTE')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+  const len = cleaned.length;
+  const fontSizePx =
+    len <= 18
+      ? 14
+      : len <= 30
+      ? 12.5
+      : len <= 46
+      ? 11
+      : len <= 64
+      ? 9.5
+      : 8.5;
+  return { text: cleaned, fontSizePx };
+}
+
 export const MobilePreviewFrame: React.FC<MobilePreviewFrameProps> = ({
   videoUrl,
   videoRef,
   aspectRatio,
   framing,
+  bannerTitle,
+  coverImageUrl,
   subtitles,
   subtitleStyle,
   textOverlays,
@@ -130,57 +156,113 @@ export const MobilePreviewFrame: React.FC<MobilePreviewFrameProps> = ({
     window.addEventListener('pointerup', handleUp);
   };
 
+  const bannerPreview = formatBannerPreviewText(bannerTitle);
+
+  const renderVideoSection = (sectionClassName: string) => (
+    <div className={`relative w-full overflow-hidden bg-black ${sectionClassName}`}>
+      {/* Blurred backdrop when fitWithBlur is enabled */}
+      {framing.fitWithBlur && (
+        <video
+          src={videoUrl}
+          muted
+          playsInline
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-40 blur-xl"
+        />
+      )}
+
+      {/* Main video viewport with proportional zoom & pan */}
+      <div
+        className="relative h-full w-full overflow-hidden"
+        style={{
+          clipPath:
+            cropTopPct > 0 || cropBottomPct > 0
+              ? `inset(${cropTopPct}% 0% ${cropBottomPct}% 0%)`
+              : undefined,
+        }}
+      >
+        <video
+          ref={videoRef}
+          src={videoUrl}
+          controls={controls}
+          playsInline
+          preload="metadata"
+          onLoadedMetadata={onLoadedMetadata}
+          onTimeUpdate={onTimeUpdate}
+          onEnded={onEnded}
+          className={`h-full w-full transition-transform duration-150 ${
+            framing.fitWithBlur ? 'object-contain' : 'object-cover'
+          }`}
+          style={{
+            objectPosition,
+            transform: `scale(${zoom})`,
+            transformOrigin: objectPosition,
+          }}
+        />
+      </div>
+
+      {/* Live Subtitles scoped inside video zone */}
+      {subtitles && subtitleStyle && (
+        <SubtitleOverlay
+          segments={subtitles}
+          styleConfig={subtitleStyle}
+          currentTime={currentTime}
+          containerScale={containerScale}
+        />
+      )}
+    </div>
+  );
+
   return (
     <div className="flex flex-col items-center gap-2">
       <div
         ref={frameRef}
         onPointerDown={onPanFraming ? handleCanvasPointerDown : undefined}
-        className={`relative overflow-hidden rounded-[22px] border-2 border-white/15 bg-black shadow-2xl select-none ${frameClass} ${
+        className={`relative flex flex-col overflow-hidden rounded-[22px] border-2 border-white/15 bg-black shadow-2xl select-none ${frameClass} ${
           onPanFraming ? 'cursor-grab active:cursor-grabbing' : ''
         }`}
       >
-        {/* Blurred backdrop when fitWithBlur is enabled */}
-        {framing.fitWithBlur && (
-          <video
-            src={videoUrl}
-            muted
-            playsInline
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-40 blur-xl"
-          />
+        {aspectRatio === '9:16' ? (
+          <>
+            {/* Área Superior (~48%): Vídeo Original + Legendas */}
+            {renderVideoSection('h-[48%] shrink-0')}
+
+            {/* Faixa Central (~8%): Degradê Vermelho Dimensional + Sombra + Título Amarelo em CAIXA ALTA */}
+            <div className="relative z-10 flex h-[8%] w-full shrink-0 items-center justify-center overflow-hidden border-t-2 border-red-300/45 border-b-[3px] border-[#450A0A] bg-gradient-to-b from-[#B91C1C] via-[#DC2626] to-[#7F1D1D] px-2.5 text-center shadow-[0_8px_18px_rgba(0,0,0,0.78),0_-3px_10px_rgba(0,0,0,0.45)]">
+              <span
+                style={{
+                  fontSize: `${bannerPreview.fontSizePx}px`,
+                  fontFamily: '"DejaVu Sans", "Liberation Sans", sans-serif',
+                  textShadow:
+                    '0 2px 4px rgba(0,0,0,0.88), 0 0 2px rgba(36,4,4,0.95)',
+                }}
+                className="line-clamp-2 w-full font-black uppercase leading-[1.12] tracking-wide text-[#FFE100]"
+              >
+                {bannerPreview.text}
+              </span>
+            </div>
+
+            {/* Área Inferior (~44%): Thumbnail Fixa Estática */}
+            <div className="relative h-[44%] w-full shrink-0 overflow-hidden bg-neutral-950">
+              {coverImageUrl ? (
+                <img
+                  src={coverImageUrl}
+                  alt="Thumbnail fixa estática do vídeo original"
+                  draggable={false}
+                  className="pointer-events-none h-full w-full object-cover select-none"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center bg-gradient-to-b from-neutral-900 to-black text-[11px] font-medium text-slate-500">
+                  Thumbnail do vídeo original
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          renderVideoSection('h-full')
         )}
 
-        {/* Main video viewport with proportional zoom & pan */}
-        <div
-          className="relative h-full w-full overflow-hidden"
-          style={{
-            clipPath:
-              cropTopPct > 0 || cropBottomPct > 0
-                ? `inset(${cropTopPct}% 0% ${cropBottomPct}% 0%)`
-                : undefined,
-          }}
-        >
-          <video
-            ref={videoRef}
-            src={videoUrl}
-            controls={controls}
-            playsInline
-            preload="metadata"
-            onLoadedMetadata={onLoadedMetadata}
-            onTimeUpdate={onTimeUpdate}
-            onEnded={onEnded}
-            className={`h-full w-full transition-transform duration-150 ${
-              framing.fitWithBlur ? 'object-contain' : 'object-cover'
-            }`}
-            style={{
-              objectPosition,
-              transform: `scale(${zoom})`,
-              transformOrigin: objectPosition,
-            }}
-          />
-        </div>
-
-        {/* Interactive Text Overlays */}
+        {/* Interactive Text Overlays across the full canvas */}
         {activeOverlays.map((ov) => {
           const isSelected = selectedOverlayId === ov.id;
           const scaledFontSize = Math.max(
@@ -217,16 +299,6 @@ export const MobilePreviewFrame: React.FC<MobilePreviewFrameProps> = ({
             </div>
           );
         })}
-
-        {/* Live Subtitles */}
-        {subtitles && subtitleStyle && (
-          <SubtitleOverlay
-            segments={subtitles}
-            styleConfig={subtitleStyle}
-            currentTime={currentTime}
-            containerScale={containerScale}
-          />
-        )}
 
         {/* Subtle mobile safe-zone guide for 9:16 */}
         {aspectRatio === '9:16' && (

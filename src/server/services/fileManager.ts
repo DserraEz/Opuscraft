@@ -71,6 +71,8 @@ export function deleteStagedSource(stagedId: string): void {
     }
     safeUnlink(metaPath);
   }
+  safeUnlink(path.join(dir, `${safeId}_cover.jpg`));
+  safeUnlink(path.join(dir, `${safeId}_thumb.jpg`));
 }
 
 export function cleanupExpiredStagedSources(maxAgeMs = 2 * 60 * 60 * 1000): void {

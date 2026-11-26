@@ -676,18 +676,74 @@ export async function getLinkImportStatus(
 
 export async function startJobFromStaged(
   stagedId: string,
-  config: CutConfig
+  config: CutConfig,
+  fixedTitle?: string
 ): Promise<{ job: JobRecord }> {
   const res = await fetch('/api/jobs/start', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ stagedId, config }),
+    body: JSON.stringify({ stagedId, config, fixedTitle }),
   });
   return parseJsonResponse(res, 'o início do processamento');
 }
 
 export function getStagedStreamUrl(stagedId: string): string {
   return `/api/staged/${encodeURIComponent(stagedId)}/stream`;
+}
+
+export function getStagedCoverUrl(stagedId: string, version?: number): string {
+  const v = version ? `?v=${version}` : '';
+  return `/api/staged/${encodeURIComponent(stagedId)}/cover${v}`;
+}
+
+export async function updateStagedVisualIdentity(
+  stagedId: string,
+  params: {
+    fixedTitle?: string;
+    thumbnailFile?: File;
+  }
+): Promise<{
+  ok: boolean;
+  stagedId: string;
+  fixedTitle?: string;
+  fixedThumbnailFilename?: string;
+  fixedThumbnailUpdatedAt?: number;
+}> {
+  if (params.thumbnailFile) {
+    const formData = new FormData();
+    formData.append('thumbnail', params.thumbnailFile);
+    if (params.fixedTitle !== undefined) {
+      formData.append('fixedTitle', params.fixedTitle);
+    }
+    const res = await fetch(
+      `/api/staged/${encodeURIComponent(stagedId)}/visual-identity`,
+      {
+        method: 'POST',
+        body: formData,
+      }
+    );
+    return parseJsonResponse(res, 'o envio da thumbnail do vídeo original');
+  }
+
+  const res = await fetch(
+    `/api/staged/${encodeURIComponent(stagedId)}/visual-identity`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fixedTitle: params.fixedTitle }),
+    }
+  );
+  return parseJsonResponse(res, 'a atualização do título do vídeo original');
+}
+
+export async function deleteStagedThumbnail(
+  stagedId: string
+): Promise<{ ok: boolean; stagedId: string }> {
+  const res = await fetch(
+    `/api/staged/${encodeURIComponent(stagedId)}/thumbnail`,
+    { method: 'DELETE' }
+  );
+  return parseJsonResponse(res, 'a remoção da thumbnail');
 }
 
 export async function listJobs(): Promise<{ jobs: JobRecord[] }> {
@@ -843,6 +899,94 @@ export function getClipStreamUrl(
 
 export function getSourceStreamUrl(jobId: string): string {
   return `/api/jobs/${encodeURIComponent(jobId)}/source/stream`;
+}
+
+export function getJobThumbnailUrl(jobId: string, version?: number): string {
+  const v = version ? `?v=${version}` : '';
+  return `/api/jobs/${encodeURIComponent(jobId)}/thumbnail${v}`;
+}
+
+export async function updateJobVisualIdentity(
+  jobId: string,
+  params: {
+    fixedTitle?: string;
+    thumbnailFile?: File;
+    rerenderClips?: boolean;
+  }
+): Promise<{ job: JobRecord }> {
+  if (params.thumbnailFile) {
+    const formData = new FormData();
+    formData.append('thumbnail', params.thumbnailFile);
+    if (params.fixedTitle !== undefined) {
+      formData.append('fixedTitle', params.fixedTitle);
+    }
+    if (params.rerenderClips) {
+      formData.append('rerenderClips', 'true');
+    }
+    const res = await fetch(
+      `/api/jobs/${encodeURIComponent(jobId)}/visual-identity`,
+      {
+        method: 'POST',
+        body: formData,
+      }
+    );
+    return parseJsonResponse(res, 'a atualização da identidade visual do projeto');
+  }
+
+  const res = await fetch(
+    `/api/jobs/${encodeURIComponent(jobId)}/visual-identity`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fixedTitle: params.fixedTitle,
+        rerenderClips: Boolean(params.rerenderClips),
+      }),
+    }
+  );
+  return parseJsonResponse(res, 'a atualização da identidade visual do projeto');
+}
+
+export function getClipCoverUrl(
+  jobId: string,
+  clipId: string,
+  version?: number
+): string {
+  const v = version ? `?v=${version}` : '';
+  return `/api/jobs/${encodeURIComponent(jobId)}/clips/${encodeURIComponent(clipId)}/cover${v}`;
+}
+
+export async function updateClipCoverFromFrame(
+  jobId: string,
+  clipId: string,
+  timestampSec: number
+): Promise<{ clip: ClipItem; job: JobRecord }> {
+  const res = await fetch(
+    `/api/jobs/${encodeURIComponent(jobId)}/clips/${encodeURIComponent(clipId)}/cover`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ timestampSec }),
+    }
+  );
+  return parseJsonResponse(res, 'a captura de frame para a capa');
+}
+
+export async function uploadClipCoverImage(
+  jobId: string,
+  clipId: string,
+  file: File
+): Promise<{ clip: ClipItem; job: JobRecord }> {
+  const formData = new FormData();
+  formData.append('cover', file);
+  const res = await fetch(
+    `/api/jobs/${encodeURIComponent(jobId)}/clips/${encodeURIComponent(clipId)}/cover`,
+    {
+      method: 'POST',
+      body: formData,
+    }
+  );
+  return parseJsonResponse(res, 'o envio da imagem de capa');
 }
 
 export function getClipDownloadUrl(jobId: string, clipId: string): string {

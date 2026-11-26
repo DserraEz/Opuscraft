@@ -9,7 +9,12 @@ import {
   VolumeX,
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
-import { getClipStreamUrl, getJobAudioStreamUrl, getSourceStreamUrl } from '../../services/apiClient';
+import {
+  getClipCoverUrl,
+  getClipStreamUrl,
+  getJobAudioStreamUrl,
+  getSourceStreamUrl,
+} from '../../services/apiClient';
 import {
   formatTimestampPrecise,
   mapEditedTimeToSourceTime,
@@ -28,6 +33,7 @@ import { MobilePreviewFrame } from '../MobilePreviewFrame';
 interface EditorPreviewStageProps {
   jobId: string;
   activeClip: ClipItem;
+  bannerTitle?: string;
   previewMode: 'live' | 'rendered';
   onChangePreviewMode: (mode: 'live' | 'rendered') => void;
   aspectRatio: AspectRatioOption;
@@ -54,6 +60,7 @@ interface EditorPreviewStageProps {
 export const EditorPreviewStage: React.FC<EditorPreviewStageProps> = ({
   jobId,
   activeClip,
+  bannerTitle,
   previewMode,
   onChangePreviewMode,
   aspectRatio,
@@ -341,6 +348,12 @@ export const EditorPreviewStage: React.FC<EditorPreviewStageProps> = ({
             videoRef={videoRef}
             aspectRatio={aspectRatio}
             framing={framing}
+            bannerTitle={bannerTitle ?? activeClip.title}
+            coverImageUrl={getClipCoverUrl(
+              jobId,
+              activeClip.id,
+              activeClip.coverUpdatedAt || activeClip.updatedAt
+            )}
             subtitles={subtitles}
             subtitleStyle={subtitleStyle}
             textOverlays={textOverlays}

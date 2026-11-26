@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  getClipCoverUrl,
   getClipDraft,
   getJob,
   restoreOriginalClip,
@@ -1090,6 +1091,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
           <EditorPreviewStage
             jobId={job.id}
             activeClip={activeClip}
+            bannerTitle={job.fixedTitle || state.title}
             previewMode={previewMode}
             onChangePreviewMode={setPreviewMode}
             aspectRatio={state.aspectRatio}
@@ -1141,8 +1143,24 @@ export const EditorView: React.FC<EditorViewProps> = ({
         <aside className="lg:col-span-4">
           <EditorPropertiesPanel
             jobId={job.id}
+            clipId={activeClip.id}
+            coverImageUrl={getClipCoverUrl(
+              job.id,
+              activeClip.id,
+              activeClip.coverUpdatedAt || activeClip.updatedAt
+            )}
+            currentSourceTimeSec={
+              mapEditedTimeToSourceTime(activeSegments, currentTime)?.sourceTime ??
+              activeClip.startTime
+            }
+            onCoverUpdated={(updatedJob) => {
+              onJobUpdated(updatedJob);
+              setNeedsExport(true);
+              setPreviewMode('live');
+            }}
             activeTab={inspectorTab}
             onChangeTab={setInspectorTab}
+            fixedBannerTitle={job.fixedTitle}
             title={state.title}
             onChangeTitle={(v) => applyEdit((prev) => ({ ...prev, title: v }))}
             description={state.description}

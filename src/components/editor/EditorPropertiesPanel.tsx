@@ -2,6 +2,7 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  Camera,
   Captions,
   Copy,
   Film,
@@ -19,7 +20,9 @@ import {
 import React, { useRef, useState } from 'react';
 import {
   createStudioBgmPreset,
+  updateClipCoverFromFrame,
   uploadClipAudioAsset,
+  uploadClipCoverImage,
 } from '../../services/apiClient';
 import {
   DEFAULT_FRAMING,
@@ -46,8 +49,13 @@ export type InspectorTab = 'video' | 'subtitles' | 'texts' | 'audio';
 
 interface EditorPropertiesPanelProps {
   jobId: string;
+  clipId?: string;
+  coverImageUrl?: string;
+  currentSourceTimeSec?: number;
+  onCoverUpdated?: (job: import('../../types/opuscraft').JobRecord) => void;
   activeTab: InspectorTab;
   onChangeTab: (tab: InspectorTab) => void;
+  fixedBannerTitle?: string;
   title: string;
   onChangeTitle: (v: string) => void;
   description: string;
@@ -88,8 +96,13 @@ interface EditorPropertiesPanelProps {
 
 export const EditorPropertiesPanel: React.FC<EditorPropertiesPanelProps> = ({
   jobId,
+  clipId,
+  coverImageUrl,
+  currentSourceTimeSec = 0,
+  onCoverUpdated,
   activeTab,
   onChangeTab,
+  fixedBannerTitle,
   title,
   onChangeTitle,
   description,
@@ -128,7 +141,9 @@ export const EditorPropertiesPanel: React.FC<EditorPropertiesPanelProps> = ({
   onNotifyError,
 }) => {
   const audioInputRef = useRef<HTMLInputElement>(null);
+  const coverInputRef = useRef<HTMLInputElement>(null);
   const [loadingAudio, setLoadingAudio] = useState(false);
+  const [updatingCover, setUpdatingCover] = useState(false);
 
   const activeSegments = segments.filter((s) => !s.removed);
   const selectedSegment =
@@ -199,6 +214,40 @@ export const EditorPropertiesPanel: React.FC<EditorPropertiesPanelProps> = ({
     }
   };
 
+  const handleCaptureFrameCover = async () => {
+    if (!clipId) return;
+    setUpdatingCover(true);
+    try {
+      const { job } = await updateClipCoverFromFrame(
+        jobId,
+        clipId,
+        currentSourceTimeSec
+      );
+      onCoverUpdated?.(job);
+    } catch (err) {
+      onNotifyError(
+        err instanceof Error ? err.message : 'Erro ao capturar frame da capa.'
+      );
+    } finally {
+      setUpdatingCover(false);
+    }
+  };
+
+  const handleUploadCoverFile = async (file: File) => {
+    if (!clipId) return;
+    setUpdatingCover(true);
+    try {
+      const { job } = await uploadClipCoverImage(jobId, clipId, file);
+      onCoverUpdated?.(job);
+    } catch (err) {
+      onNotifyError(
+        err instanceof Error ? err.message : 'Erro ao enviar imagem de capa.'
+      );
+    } finally {
+      setUpdatingCover(false);
+    }
+  };
+
   return (
     <div className="flex h-full flex-col rounded-xl border border-white/10 bg-[#0F1117] overflow-hidden">
       {/* Segmented Inspector Tabs */}
@@ -244,6 +293,12 @@ export const EditorPropertiesPanel: React.FC<EditorPropertiesPanelProps> = ({
                 onChange={(e) => onChangeTitle(e.target.value)}
                 className="w-full rounded-lg border border-white/15 bg-[#141720] px-3 py-2 text-sm text-white focus:border-violet-500 focus:outline-none"
               />
+              {aspectRatio === '9:16' && fixedBannerTitle && (
+                <p className="text-[11px] leading-snug text-amber-300/90">
+                  A faixa vermelha central do 9:16 exibe o título fixo do vídeo original:{' '}
+                  <strong className="uppercase">{fixedBannerTitle}</strong>
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5">
@@ -389,6 +444,66 @@ export const EditorPropertiesPanel: React.FC<EditorPropertiesPanelProps> = ({
                 ))}
               </div>
             </div>
+
+            {/* Static Cover Image (44% bottom zone in 9:16) */}
+            {aspectRatio === '9:16' && clipId && (
+              <div className="space-y-2.5 border-t border-white/10 pt-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-200">
+                    Imagem de Capa (44% Inferior)
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    Estática
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="h-16 w-20 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-black">
+                    {coverImageUrl && (
+                      <img
+                        src={coverImageUrl}
+                        alt="Capa atual do corte"
+                        className="h-full w-full object-cover"
+                      />
+                    )}
+                  </div>
+                  <div className="flex flex-1 flex-col gap-1.5">
+                    <button
+                      type="button"
+                      disabled={updatingCover}
+                      onClick={() => void handleCaptureFrameCover()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+                    >
+                      {updatingCover ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Camera className="h-3 w-3 text-violet-400" />
+                      )}
+                      Capturar frame atual
+                    </button>
+                    <input
+                      ref={coverInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleUploadCoverFile(f);
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={updatingCover}
+                      onClick={() => coverInputRef.current?.click()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Upload className="h-3 w-3 text-blue-400" />
+                      Enviar imagem
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Framing & Zoom */}
             <div className="space-y-3 border-t border-white/10 pt-3">

@@ -9,10 +9,13 @@ import {
 } from './aiService.ts';
 import {
   extractAudioMp3,
+  extractCoverImageJpeg,
   generateSrtSubtitles,
+  normalizeCoverImageJpeg,
   probeVideo,
   rechunkSubtitleSegments,
   renderClipMp4,
+  selectAndExtractCoverImage,
   validateMp4Integrity,
 } from './ffmpegService.ts';
 import {
@@ -62,11 +65,11 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
   deliveryMode: 'burned',
   preset: 'viral',
   fontFamily: 'Liberation Sans',
-  fontSize: 36,
+  fontSize: 42,
   primaryColor: '#FFFFFF',
-  highlightColor: '#A855F7',
+  highlightColor: '#FACC15',
   backgroundColor: '#090A0F',
-  outlineWidth: 3,
+  outlineWidth: 4,
   outlineColor: '#000000',
   shadowDepth: 1,
   maxWordsPerBlock: 5,
@@ -88,9 +91,9 @@ function sanitizeSubtitleStyle(raw?: Partial<SubtitleStyle> | null): SubtitleSty
   const validAlignments: SubtitleAlignment[] = ['left', 'center', 'right'];
   return {
     ...merged,
-    fontSize: Math.max(16, Math.min(72, Math.round(Number(merged.fontSize) || 36))),
+    fontSize: Math.max(16, Math.min(72, Math.round(Number(merged.fontSize) || 42))),
     maxWordsPerBlock: Math.max(1, Math.min(12, Math.round(Number(merged.maxWordsPerBlock) || 5))),
-    outlineWidth: Math.max(0, Math.min(8, Number(merged.outlineWidth ?? 3))),
+    outlineWidth: Math.max(0, Math.min(8, Number(merged.outlineWidth ?? 4))),
     shadowDepth: Math.max(0, Math.min(6, Number(merged.shadowDepth ?? 1))),
     alignment: validAlignments.includes(merged.alignment as SubtitleAlignment)
       ? merged.alignment
@@ -235,12 +238,107 @@ function createSnapshotFromClip(clip: ClipItem): ClipEditorSnapshot {
       ...s,
       keywords: [...(s.keywords || [])],
     })),
+    coverImageFilename: clip.coverImageFilename,
+    coverTimestampSec: clip.coverTimestampSec,
   };
+}
+
+export function resolveJobFixedTitle(job: Pick<JobRecord, 'fixedTitle' | 'config' | 'sourceMeta'>, fallbackTitle?: string): string {
+  const fromJob = job.fixedTitle?.trim() || job.config?.fixedTitle?.trim();
+  if (fromJob) return fromJob;
+  if (fallbackTitle?.trim()) return fallbackTitle.trim();
+  const baseName = (job.sourceMeta?.originalName || '').replace(/\.[^.]+$/, '').trim();
+  return baseName || 'DESTAQUE DO VÍDEO';
+}
+
+export async function ensureJobFixedThumbnail(
+  jobDir: string,
+  sourceFilename: string,
+  job: JobRecord
+): Promise<string> {
+  if (job.fixedThumbnailFilename) {
+    const existing = path.join(jobDir, path.basename(job.fixedThumbnailFilename));
+    if (fs.existsSync(existing) && fs.statSync(existing).size >= 1024) {
+      return existing;
+    }
+  }
+  const filename = 'fixed_thumbnail.jpg';
+  const targetPath = path.join(jobDir, filename);
+  if (fs.existsSync(targetPath) && fs.statSync(targetPath).size >= 1024) {
+    job.fixedThumbnailFilename = filename;
+    if (!job.fixedThumbnailUpdatedAt) {
+      job.fixedThumbnailUpdatedAt = Date.now();
+    }
+    return targetPath;
+  }
+
+  const dur = Math.max(2, job.sourceMeta.durationSec || 10);
+  await selectAndExtractCoverImage({
+    videoPath: path.join(jobDir, sourceFilename),
+    startTime: Math.max(0, dur * 0.15),
+    endTime: Math.min(dur, dur * 0.75),
+    outputPath: targetPath,
+    workDir: jobDir,
+  });
+  job.fixedThumbnailFilename = filename;
+  if (!job.fixedThumbnailUpdatedAt) {
+    job.fixedThumbnailUpdatedAt = Date.now();
+  }
+  return targetPath;
+}
+
+async function ensureClipCoverImage(
+  jobDir: string,
+  sourceFilename: string,
+  clip: ClipItem,
+  job?: JobRecord
+): Promise<string> {
+  if (
+    clip.coverImageFilename &&
+    clip.coverImageFilename.includes('_cover_custom_')
+  ) {
+    const customPath = path.join(jobDir, path.basename(clip.coverImageFilename));
+    if (fs.existsSync(customPath) && fs.statSync(customPath).size >= 1024) {
+      return customPath;
+    }
+  }
+  if (job) {
+    const sharedPath = await ensureJobFixedThumbnail(jobDir, sourceFilename, job);
+    clip.coverImageFilename = job.fixedThumbnailFilename;
+    if (!clip.coverUpdatedAt) {
+      clip.coverUpdatedAt = job.fixedThumbnailUpdatedAt || Date.now();
+    }
+    return sharedPath;
+  }
+  if (clip.coverImageFilename) {
+    const existing = path.join(jobDir, path.basename(clip.coverImageFilename));
+    if (fs.existsSync(existing) && fs.statSync(existing).size >= 1024) {
+      return existing;
+    }
+  }
+  const filename = `clip_${clip.index}_cover.jpg`;
+  const targetPath = path.join(jobDir, filename);
+  const res = await selectAndExtractCoverImage({
+    videoPath: path.join(jobDir, sourceFilename),
+    startTime: clip.startTime,
+    endTime: clip.endTime,
+    outputPath: targetPath,
+    workDir: jobDir,
+  });
+  clip.coverImageFilename = filename;
+  clip.coverTimestampSec = res.timestampSec;
+  if (!clip.coverUpdatedAt) {
+    clip.coverUpdatedAt = Date.now();
+  }
+  return targetPath;
 }
 
 export function ensureClipOriginalBackup(jobDir: string, clip: ClipItem): void {
   if (!clip.originalSnapshot) {
     clip.originalSnapshot = createSnapshotFromClip(clip);
+  } else if (!clip.originalSnapshot.coverImageFilename && clip.coverImageFilename) {
+    clip.originalSnapshot.coverImageFilename = clip.coverImageFilename;
+    clip.originalSnapshot.coverTimestampSec = clip.coverTimestampSec;
   }
   if (!clip.originalOutputFilename) {
     clip.originalOutputFilename = `clip_${clip.index}.original.mp4`;
@@ -388,10 +486,23 @@ export async function createJobFromSource(params: {
   sourcePath: string;
   sourceMeta: VideoMetadata;
   config: CutConfig;
+  fixedTitle?: string;
+  fixedThumbnailFilename?: string;
   simulateFailure?: string;
 }): Promise<JobRecord> {
   const jobId =
     params.jobId || `job_${Date.now().toString(36)}_${randomUUID().slice(0, 6)}`;
+  const cleanedDefaultTitle =
+    params.sourceMeta.originalName.replace(/\.[^.]+$/, '').trim() ||
+    'DESTAQUE DO VÍDEO';
+  const resolvedFixedTitle = (
+    params.fixedTitle ||
+    params.config.fixedTitle ||
+    cleanedDefaultTitle
+  )
+    .trim()
+    .slice(0, 100);
+
   const job: JobRecord = {
     id: jobId,
     createdAt: new Date().toISOString(),
@@ -400,7 +511,13 @@ export async function createJobFromSource(params: {
     sourceUrl: params.sourceUrl,
     sourcePath: params.sourcePath,
     sourceMeta: params.sourceMeta,
-    config: params.config,
+    config: {
+      ...params.config,
+      fixedTitle: resolvedFixedTitle,
+    },
+    fixedTitle: resolvedFixedTitle,
+    fixedThumbnailFilename: params.fixedThumbnailFilename,
+    fixedThumbnailUpdatedAt: params.fixedThumbnailFilename ? Date.now() : undefined,
     status: 'queued',
     stage: {
       id: 'receiving',
@@ -469,6 +586,8 @@ export async function retrySingleClip(
   try {
     const normalizedStyle = sanitizeSubtitleStyle(clip.subtitleStyle);
     clip.subtitleStyle = normalizedStyle;
+    const coverImagePath = await ensureClipCoverImage(jobDir, sourceFilename, clip, job);
+    const bannerTitle = resolveJobFixedTitle(job, clip.title);
     const report = await renderClipMp4({
       jobDir,
       sourceFilename,
@@ -479,6 +598,8 @@ export async function retrySingleClip(
       framing: clip.framing,
       subtitleStyle: normalizedStyle,
       subtitles: clip.subtitles,
+      title: bannerTitle,
+      coverImagePath,
       segments: clip.segments,
       textOverlays: clip.textOverlays,
       audioSettings: clip.audioSettings,
@@ -780,7 +901,20 @@ async function runProcessingPipeline(
       await Promise.all(Array.from({ length: subWorkerCount }, () => subWorker()));
     }
 
-    // Stage 7: Bounded Queue Batch Rendering (CONCURRENCY = 2)
+    // Stage 7: Ensure single shared fixed thumbnail + fixed title before batch rendering
+    const sharedBannerTitle = resolveJobFixedTitle(job);
+    job.fixedTitle = sharedBannerTitle;
+    if (job.config.aspectRatio === '9:16') {
+      await ensureJobFixedThumbnail(jobDir, sourceFilename, job);
+      for (const c of job.clips) {
+        if (!c.coverImageFilename) {
+          c.coverImageFilename = job.fixedThumbnailFilename;
+          c.coverUpdatedAt = job.fixedThumbnailUpdatedAt;
+        }
+      }
+      saveJobRecord(job);
+    }
+
     let nextQueueIdx = 0;
     const totalClips = job.clips.length;
 
@@ -815,6 +949,7 @@ async function runProcessingPipeline(
         updateRenderingStageProgress();
 
         try {
+          const coverImagePath = await ensureClipCoverImage(jobDir, sourceFilename, clip, job);
           const report = await renderClipMp4({
             jobDir,
             sourceFilename,
@@ -825,6 +960,8 @@ async function runProcessingPipeline(
             framing: clip.framing,
             subtitleStyle: clip.subtitleStyle,
             subtitles: clip.subtitles,
+            title: sharedBannerTitle,
+            coverImagePath,
             outputFilename: clip.outputFilename,
             onProgress: (clipPct) => {
               clip.renderProgress = clipPct;
@@ -867,19 +1004,22 @@ async function runProcessingPipeline(
     for (const clip of job.clips) {
       if (clip.status !== 'ready') continue;
       const filePath = getClipFilePath(job.id, clip.outputFilename);
-      const prevBurned = clip.validation?.subtitlesBurned;
+      const prevValidation = clip.validation;
       const report = await validateMp4Integrity(filePath);
       const wantsBurned =
         clip.subtitleStyle.enabled &&
         (clip.subtitleStyle.deliveryMode || 'burned') !== 'srt' &&
         clip.subtitles.length > 0;
-      if (wantsBurned && prevBurned !== true) {
+      if (wantsBurned && prevValidation?.subtitlesBurned !== true) {
         clip.status = 'error';
         clip.errorMessage =
           'Legendas incorporadas solicitadas não foram confirmadas no MP4 final.';
         continue;
       }
-      report.subtitlesBurned = prevBurned;
+      report.subtitlesBurned = prevValidation?.subtitlesBurned;
+      report.overlaysBurned = prevValidation?.overlaysBurned;
+      report.layout3ZoneApplied = prevValidation?.layout3ZoneApplied;
+      report.bannerTitleBurned = prevValidation?.bannerTitleBurned;
       clip.validation = report;
       if (!report.valid) {
         clip.status = 'error';
@@ -1016,6 +1156,10 @@ export function saveClipDraft(
       payload.subtitleStyle ?? prevDraft?.subtitleStyle ?? clip.subtitleStyle
     ),
     subtitles,
+    coverImageFilename:
+      payload.coverImageFilename || prevDraft?.coverImageFilename || clip.coverImageFilename,
+    coverTimestampSec:
+      payload.coverTimestampSec ?? prevDraft?.coverTimestampSec ?? clip.coverTimestampSec,
     segments,
     textOverlays: sanitizeTextOverlays(
       payload.textOverlays ?? prevDraft?.textOverlays ?? clip.textOverlays,
@@ -1065,6 +1209,11 @@ export async function restoreOriginalClip(
       ...s,
       keywords: [...(s.keywords || [])],
     }));
+    if (snap.coverImageFilename) {
+      clip.coverImageFilename = snap.coverImageFilename;
+      clip.coverTimestampSec = snap.coverTimestampSec;
+      clip.coverUpdatedAt = Date.now();
+    }
   }
 
   clip.segments = undefined;
@@ -1095,6 +1244,8 @@ export async function restoreOriginalClip(
         (clip.subtitleStyle.deliveryMode || 'burned') !== 'srt' &&
         clip.subtitles.length > 0;
       report.overlaysBurned = false;
+      report.layout3ZoneApplied = clip.aspectRatio === '9:16';
+      report.bannerTitleBurned = clip.aspectRatio === '9:16';
       report.srtAvailable = fs.existsSync(srtPath);
       clip.validation = report;
       clip.status = 'ready';
@@ -1112,9 +1263,13 @@ export async function restoreOriginalClip(
   clip.renderProgress = 10;
   saveJobRecord(job);
 
+  const sourceFilename = path.basename(job.sourcePath);
+  const coverImagePath = await ensureClipCoverImage(jobDir, sourceFilename, clip, job);
+  const bannerTitle = resolveJobFixedTitle(job, clip.title);
+
   const report = await renderClipMp4({
     jobDir,
-    sourceFilename: path.basename(job.sourcePath),
+    sourceFilename,
     sourceMeta: job.sourceMeta,
     startTime: clip.startTime,
     endTime: clip.endTime,
@@ -1122,6 +1277,8 @@ export async function restoreOriginalClip(
     framing: clip.framing,
     subtitleStyle: clip.subtitleStyle,
     subtitles: clip.subtitles,
+    title: bannerTitle,
+    coverImagePath,
     outputFilename: clip.outputFilename,
     onProgress: (pct) => {
       clip.renderProgress = pct;
@@ -1249,6 +1406,8 @@ export async function updateAndRerenderClip(
     framing: { ...clip.framing },
     subtitleStyle: { ...clip.subtitleStyle },
     subtitles: clip.subtitles.map((s) => ({ ...s })),
+    coverImageFilename: clip.coverImageFilename,
+    coverTimestampSec: clip.coverTimestampSec,
     segments:
       clip.segments && clip.segments.length > 0
         ? clip.segments.map((s) => ({ ...s }))
@@ -1273,6 +1432,8 @@ export async function updateAndRerenderClip(
   const sourceFilename = path.basename(job.sourcePath);
 
   try {
+    const coverImagePath = await ensureClipCoverImage(jobDir, sourceFilename, clip, job);
+    const bannerTitle = resolveJobFixedTitle(job, clip.title);
     const report = await renderClipMp4({
       jobDir,
       sourceFilename,
@@ -1283,6 +1444,8 @@ export async function updateAndRerenderClip(
       framing: clip.framing,
       subtitleStyle: clip.subtitleStyle,
       subtitles: clip.subtitles,
+      title: bannerTitle,
+      coverImagePath,
       segments: clip.segments,
       textOverlays: clip.textOverlays,
       audioSettings: clip.audioSettings,
@@ -1309,4 +1472,196 @@ export async function updateAndRerenderClip(
     saveJobRecord(job);
     throw err;
   }
+}
+
+export async function getOrGenerateClipCoverPath(
+  jobId: string,
+  clipId: string
+): Promise<string> {
+  const job = loadJobRecord(jobId);
+  if (!job) throw new Error('Projeto não encontrado.');
+  const clip = job.clips.find((c) => c.id === clipId);
+  if (!clip) throw new Error('Corte não encontrado.');
+  const jobDir = getJobDir(job.id);
+  const sourceFilename = path.basename(job.sourcePath);
+  const hadCover = Boolean(clip.coverImageFilename);
+  const coverPath = await ensureClipCoverImage(jobDir, sourceFilename, clip, job);
+  if (!hadCover) {
+    saveJobRecord(job);
+  }
+  return coverPath;
+}
+
+export async function getOrGenerateJobThumbnailPath(jobId: string): Promise<string> {
+  const job = loadJobRecord(jobId);
+  if (!job) throw new Error('Projeto não encontrado.');
+  const jobDir = getJobDir(job.id);
+  const sourceFilename = path.basename(job.sourcePath);
+  const hadThumb = Boolean(job.fixedThumbnailFilename);
+  const thumbPath = await ensureJobFixedThumbnail(jobDir, sourceFilename, job);
+  if (!hadThumb) {
+    saveJobRecord(job);
+  }
+  return thumbPath;
+}
+
+export async function updateJobVisualIdentity(
+  jobId: string,
+  params: {
+    fixedTitle?: string;
+    tempThumbnailPath?: string;
+    rerenderClips?: boolean;
+  }
+): Promise<JobRecord> {
+  const job = loadJobRecord(jobId);
+  if (!job) throw new Error('Projeto não encontrado.');
+  const jobDir = getJobDir(job.id);
+  const sourceFilename = path.basename(job.sourcePath);
+
+  if (typeof params.fixedTitle === 'string' && params.fixedTitle.trim()) {
+    const cleanTitle = params.fixedTitle.trim().slice(0, 100);
+    job.fixedTitle = cleanTitle;
+    job.config.fixedTitle = cleanTitle;
+  }
+
+  if (params.tempThumbnailPath) {
+    const filename = `fixed_thumbnail_${Date.now().toString(36)}.jpg`;
+    const targetPath = path.join(jobDir, filename);
+    await normalizeCoverImageJpeg(params.tempThumbnailPath, targetPath);
+    job.fixedThumbnailFilename = filename;
+    job.fixedThumbnailUpdatedAt = Date.now();
+    for (const c of job.clips) {
+      if (!c.coverImageFilename || !c.coverImageFilename.includes('_cover_custom_')) {
+        c.coverImageFilename = filename;
+        c.coverUpdatedAt = job.fixedThumbnailUpdatedAt;
+      }
+    }
+  }
+
+  saveJobRecord(job);
+
+  if (params.rerenderClips) {
+    const sharedThumbPath = await ensureJobFixedThumbnail(jobDir, sourceFilename, job);
+    const sharedTitle = resolveJobFixedTitle(job);
+    for (const clip of job.clips) {
+      if (clip.aspectRatio !== '9:16') continue;
+      clip.status = 'rendering';
+      clip.renderProgress = 10;
+      saveJobRecord(job);
+      const coverPath =
+        clip.coverImageFilename && clip.coverImageFilename.includes('_cover_custom_')
+          ? await ensureClipCoverImage(jobDir, sourceFilename, clip, job)
+          : sharedThumbPath;
+      const report = await renderClipMp4({
+        jobDir,
+        sourceFilename,
+        sourceMeta: job.sourceMeta,
+        startTime: clip.startTime,
+        endTime: clip.endTime,
+        aspectRatio: clip.aspectRatio,
+        framing: clip.framing,
+        subtitleStyle: clip.subtitleStyle,
+        subtitles: clip.subtitles,
+        title: sharedTitle,
+        coverImagePath: coverPath,
+        segments: clip.segments,
+        textOverlays: clip.textOverlays,
+        audioSettings: clip.audioSettings,
+        outputFilename: clip.outputFilename,
+      });
+      clip.status = 'ready';
+      clip.renderProgress = 100;
+      clip.validation = report;
+      clip.updatedAt = Date.now();
+    }
+    job.batchStats = computeBatchStats(job.clips);
+    saveJobRecord(job);
+  }
+
+  return job;
+}
+
+export async function updateClipCoverFromTimestamp(
+  jobId: string,
+  clipId: string,
+  timestampSec: number
+): Promise<{ clip: ClipItem; job: JobRecord }> {
+  const job = loadJobRecord(jobId);
+  if (!job) throw new Error('Projeto não encontrado.');
+  const clip = job.clips.find((c) => c.id === clipId);
+  if (!clip) throw new Error('Corte não encontrado.');
+
+  const jobDir = getJobDir(job.id);
+  ensureClipOriginalBackup(jobDir, clip);
+
+  const safeTs = Math.max(
+    0,
+    Math.min(Math.max(0.2, job.sourceMeta.durationSec - 0.1), Number(timestampSec) || 0)
+  );
+  const filename = `clip_${clip.index}_cover_custom_${Date.now().toString(36)}.jpg`;
+  const targetPath = path.join(jobDir, filename);
+  const ok = await extractCoverImageJpeg(job.sourcePath, safeTs, targetPath);
+  if (!ok) {
+    throw new Error('Não foi possível capturar a imagem de capa nesse instante do vídeo.');
+  }
+
+  clip.coverImageFilename = filename;
+  clip.coverTimestampSec = Math.round(safeTs * 100) / 100;
+  clip.coverUpdatedAt = Date.now();
+
+  const prevDraft = loadClipDraftFile(job.id, clip.id) || clip.editorDraft;
+  if (prevDraft) {
+    const nextDraft: ClipEditorDraft = {
+      ...prevDraft,
+      coverImageFilename: filename,
+      coverTimestampSec: clip.coverTimestampSec,
+      savedAt: new Date().toISOString(),
+    };
+    saveClipDraftFile(job.id, clip.id, nextDraft);
+    clip.editorDraft = nextDraft;
+    clip.hasSavedDraft = true;
+    clip.draftSavedAt = nextDraft.savedAt;
+  }
+
+  saveJobRecord(job);
+  return { clip, job };
+}
+
+export async function updateClipCoverFromUpload(
+  jobId: string,
+  clipId: string,
+  tempImagePath: string
+): Promise<{ clip: ClipItem; job: JobRecord }> {
+  const job = loadJobRecord(jobId);
+  if (!job) throw new Error('Projeto não encontrado.');
+  const clip = job.clips.find((c) => c.id === clipId);
+  if (!clip) throw new Error('Corte não encontrado.');
+
+  const jobDir = getJobDir(job.id);
+  ensureClipOriginalBackup(jobDir, clip);
+
+  const filename = `clip_${clip.index}_cover_custom_${Date.now().toString(36)}.jpg`;
+  const targetPath = path.join(jobDir, filename);
+  await normalizeCoverImageJpeg(tempImagePath, targetPath);
+
+  clip.coverImageFilename = filename;
+  clip.coverTimestampSec = undefined;
+  clip.coverUpdatedAt = Date.now();
+
+  const prevDraft = loadClipDraftFile(job.id, clip.id) || clip.editorDraft;
+  if (prevDraft) {
+    const nextDraft: ClipEditorDraft = {
+      ...prevDraft,
+      coverImageFilename: filename,
+      coverTimestampSec: undefined,
+      savedAt: new Date().toISOString(),
+    };
+    saveClipDraftFile(job.id, clip.id, nextDraft);
+    clip.editorDraft = nextDraft;
+    clip.hasSavedDraft = true;
+    clip.draftSavedAt = nextDraft.savedAt;
+  }
+
+  saveJobRecord(job);
+  return { clip, job };
 }

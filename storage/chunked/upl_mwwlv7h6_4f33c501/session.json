@@ -1,0 +1,15 @@
+{
+  "uploadId": "upl_mwwlv7h6_4f33c501",
+  "sessionToken": "a9a1e3575b0be79dc45a6ae915aa3428804c5754d17b0ce5e008c03dc4a49a40",
+  "filename": "video_teste_tiktok.mp4",
+  "mimeType": "video/mp4",
+  "fileSize": 5966316,
+  "chunkSize": 5242880,
+  "totalChunks": 2,
+  "expectedFileSha256": "234ba6e2a39e0748ac61430ea40c71f2dead760036388c679c9a17cc08fdebae",
+  "status": "uploading",
+  "assemblyProgress": 0,
+  "detail": "Sessão iniciada: 2 parte(s) de até 5.0 MB.",
+  "createdAt": "2026-11-25T20:58:10.458Z",
+  "updatedAt": "2026-11-25T20:58:10.458Z"
+}

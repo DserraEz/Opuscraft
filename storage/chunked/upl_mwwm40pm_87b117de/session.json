@@ -1,0 +1,33 @@
+{
+  "uploadId": "upl_mwwm40pm_87b117de",
+  "sessionToken": "33c0e30871a8071788aaf00e3230b7cbf34532b3b827891ecfd7cb0189c851b3",
+  "filename": "video_teste_tiktok.mp4",
+  "mimeType": "video/mp4",
+  "fileSize": 4918434,
+  "chunkSize": 5242880,
+  "totalChunks": 1,
+  "expectedFileSha256": "319ddfd074a6f05e23affc7e2d200aeb0a0b64038ede5b1d23a1bb24114868e6",
+  "status": "ready",
+  "assemblyProgress": 100,
+  "detail": "Vídeo montado, íntegro (SHA-256) e validado via FFprobe.",
+  "createdAt": "2026-11-25T21:05:01.594Z",
+  "updatedAt": "2026-11-25T21:05:01.797Z",
+  "assembledFileSha256": "319ddfd074a6f05e23affc7e2d200aeb0a0b64038ede5b1d23a1bb24114868e6",
+  "stagedId": "stg_mwwm40rk_d916b0fd",
+  "metadata": {
+    "filename": "stg_mwwm40rk_d916b0fd.mp4",
+    "originalName": "video_teste_tiktok.mp4",
+    "mimeType": "video/mp4",
+    "sizeBytes": 4918434,
+    "durationSec": 14,
+    "width": 1280,
+    "height": 720,
+    "aspectRatioLabel": "16:9 (Horizontal)",
+    "rotation": 0,
+    "fps": 30,
+    "videoCodec": "h264",
+    "audioCodec": "aac",
+    "hasAudio": true,
+    "bitrate": 2810533
+  }
+}

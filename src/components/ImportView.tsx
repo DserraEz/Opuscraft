@@ -3,9 +3,11 @@ import {
   CheckCircle2,
   FileVideo,
   Globe,
+  Image as ImageIcon,
   Loader2,
   Pause,
   Play,
+  RotateCcw,
   Sliders,
   Smartphone,
   Upload,
@@ -14,10 +16,13 @@ import {
 import React, { useEffect, useRef, useState } from 'react';
 import {
   checkPendingChunkUploadForFile,
+  deleteStagedThumbnail,
   getLinkImportStatus,
+  getStagedCoverUrl,
   getStagedStreamUrl,
   startJobFromStaged,
   startLinkImport,
+  updateStagedVisualIdentity,
   uploadVideoInChunks,
   type ChunkedUploadControl,
   type ChunkedUploadProgressInfo,
@@ -50,6 +55,7 @@ const COUNT_PRESETS = [5, 10, 15, 20, 30, 50] as const;
 
 export const ImportView: React.FC<ImportViewProps> = ({ onJobStarted }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const thumbnailInputRef = useRef<HTMLInputElement>(null);
   const uploadControlRef = useRef<ChunkedUploadControl | null>(null);
   const [sourceMode, setSourceMode] = useState<'upload' | 'link'>('upload');
 
@@ -57,6 +63,13 @@ export const ImportView: React.FC<ImportViewProps> = ({ onJobStarted }) => {
   const [stagedId, setStagedId] = useState<string | null>(null);
   const [inspectedMeta, setInspectedMeta] = useState<VideoMetadata | null>(null);
   const [verifiedSha256, setVerifiedSha256] = useState<string | null>(null);
+
+  // Fixed Visual Identity per original video (reused across ALL generated clips)
+  const [fixedTitle, setFixedTitle] = useState<string>('');
+  const [hasCustomThumbnail, setHasCustomThumbnail] = useState<boolean>(false);
+  const [thumbVersion, setThumbVersion] = useState<number>(0);
+  const [uploadingThumb, setUploadingThumb] = useState<boolean>(false);
+  const [thumbError, setThumbError] = useState<string | null>(null);
 
   // Chunked Upload state
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -113,6 +126,12 @@ export const ImportView: React.FC<ImportViewProps> = ({ onJobStarted }) => {
         if (task.status === 'ready' && task.stagedSource) {
           setStagedId(task.stagedSource.stagedId);
           setInspectedMeta(task.stagedSource.metadata);
+          setFixedTitle(
+            task.stagedSource.fixedTitle ||
+              task.stagedSource.metadata.originalName.replace(/\.[^.]+$/, '')
+          );
+          setHasCustomThumbnail(Boolean(task.stagedSource.fixedThumbnailFilename));
+          setThumbVersion(Date.now());
           setImportingLink(false);
         } else if (task.status === 'error') {
           setLinkError(task.error || 'Falha ao importar o vídeo pelo link.');
@@ -149,6 +168,11 @@ export const ImportView: React.FC<ImportViewProps> = ({ onJobStarted }) => {
       setStagedId(res.stagedId);
       setInspectedMeta(res.metadata);
       setVerifiedSha256(res.fileSha256 || null);
+      setFixedTitle(
+        (prev) => prev || res.metadata.originalName.replace(/\.[^.]+$/, '')
+      );
+      setHasCustomThumbnail(false);
+      setThumbVersion(Date.now());
       setUploadPaused(false);
     } catch (err) {
       if (err instanceof Error && err.name === 'UploadPausedError') {
@@ -177,6 +201,9 @@ export const ImportView: React.FC<ImportViewProps> = ({ onJobStarted }) => {
     setStagedId(null);
     setInspectedMeta(null);
     setVerifiedSha256(null);
+    setFixedTitle('');
+    setHasCustomThumbnail(false);
+    setThumbError(null);
     setUploadProgress(null);
     setUploadPaused(false);
 
@@ -262,6 +289,12 @@ export const ImportView: React.FC<ImportViewProps> = ({ onJobStarted }) => {
       } else if (task.status === 'ready' && task.stagedSource) {
         setStagedId(task.stagedSource.stagedId);
         setInspectedMeta(task.stagedSource.metadata);
+        setFixedTitle(
+          task.stagedSource.fixedTitle ||
+            task.stagedSource.metadata.originalName.replace(/\.[^.]+$/, '')
+        );
+        setHasCustomThumbnail(Boolean(task.stagedSource.fixedThumbnailFilename));
+        setThumbVersion(Date.now());
         setImportingLink(false);
       }
     } catch (err) {
@@ -300,6 +333,45 @@ export const ImportView: React.FC<ImportViewProps> = ({ onJobStarted }) => {
     }
   };
 
+  const handleThumbnailUpload = async (file: File | undefined | null) => {
+    if (!file || !stagedId) return;
+    setThumbError(null);
+    setUploadingThumb(true);
+    try {
+      const res = await updateStagedVisualIdentity(stagedId, {
+        fixedTitle: fixedTitle.trim(),
+        thumbnailFile: file,
+      });
+      setHasCustomThumbnail(Boolean(res.fixedThumbnailFilename));
+      setThumbVersion(res.fixedThumbnailUpdatedAt || Date.now());
+    } catch (err) {
+      setThumbError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível carregar a imagem de thumbnail.'
+      );
+    } finally {
+      setUploadingThumb(false);
+    }
+  };
+
+  const handleResetCustomThumbnail = async () => {
+    if (!stagedId) return;
+    setThumbError(null);
+    setUploadingThumb(true);
+    try {
+      await deleteStagedThumbnail(stagedId);
+      setHasCustomThumbnail(false);
+      setThumbVersion(Date.now());
+    } catch (err) {
+      setThumbError(
+        err instanceof Error ? err.message : 'Falha ao remover thumbnail personalizada.'
+      );
+    } finally {
+      setUploadingThumb(false);
+    }
+  };
+
   const buildConfig = (): CutConfig => {
     const dur = Math.max(10, Math.min(600, Number(clipDurationSec) || 60));
     const clipCount: CutConfig['clipCount'] =
@@ -326,6 +398,7 @@ export const ImportView: React.FC<ImportViewProps> = ({ onJobStarted }) => {
         deliveryMode: subtitleDeliveryMode,
         preset: subtitlePreset,
       },
+      ...(fixedTitle.trim() ? { fixedTitle: fixedTitle.trim().slice(0, 100) } : {}),
     };
   };
 
@@ -338,7 +411,11 @@ export const ImportView: React.FC<ImportViewProps> = ({ onJobStarted }) => {
     setSubmitting(true);
     try {
       const config = buildConfig();
-      const { job } = await startJobFromStaged(stagedId, config);
+      const { job } = await startJobFromStaged(
+        stagedId,
+        config,
+        fixedTitle.trim() || undefined
+      );
       onJobStarted(job);
     } catch (err) {
       setSubmitError(
@@ -722,6 +799,110 @@ export const ImportView: React.FC<ImportViewProps> = ({ onJobStarted }) => {
                 </div>
               </div>
 
+              {/* Identidade Visual Fixa por Vídeo Original */}
+              <div className="space-y-4 rounded-xl border border-violet-500/25 bg-[#141720] p-4">
+                <div className="space-y-0.5">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-violet-300">
+                    Identidade Visual Fixa (Todos os Cortes 9:16)
+                  </h3>
+                  <p className="text-[11px] leading-relaxed text-slate-400">
+                    Este título e esta thumbnail permanecem idênticos em todos os cortes
+                    gerados a partir deste vídeo original.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="fixed-video-title-input"
+                    className="block text-xs font-medium text-slate-200"
+                  >
+                    Título do vídeo original (faixa central vermelha)
+                  </label>
+                  <input
+                    id="fixed-video-title-input"
+                    type="text"
+                    maxLength={100}
+                    value={fixedTitle}
+                    onChange={(e) => setFixedTitle(e.target.value)}
+                    onBlur={() => {
+                      if (stagedId) {
+                        void updateStagedVisualIdentity(stagedId, {
+                          fixedTitle: fixedTitle.trim(),
+                        }).catch(() => {});
+                      }
+                    }}
+                    placeholder="Ex: O DESAFIO MAIS INSANO DO MUNDO!"
+                    className="w-full rounded-lg border border-white/15 bg-[#0F1117] px-3.5 py-2 text-sm font-medium text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-slate-200">
+                      Thumbnail do vídeo original (44% inferior estático)
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {hasCustomThumbnail ? 'Imagem enviada' : 'Frame automático'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <div className="relative h-20 w-28 shrink-0 overflow-hidden rounded-lg border border-white/15 bg-black">
+                      <img
+                        key={`thumb_prev_${thumbVersion}`}
+                        src={getStagedCoverUrl(stagedId, thumbVersion)}
+                        alt="Prévia da thumbnail fixa"
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+
+                    <div className="flex flex-1 flex-wrap items-center gap-2">
+                      <input
+                        ref={thumbnailInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          void handleThumbnailUpload(e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingThumb}
+                        onClick={() => thumbnailInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-600/20 px-3 py-2 text-xs font-semibold text-violet-100 hover:bg-violet-600/30 disabled:opacity-50 cursor-pointer"
+                      >
+                        {uploadingThumb ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <ImageIcon className="h-3.5 w-3.5 text-violet-300" />
+                        )}
+                        {hasCustomThumbnail
+                          ? 'Substituir thumbnail'
+                          : 'Enviar thumbnail'}
+                      </button>
+
+                      {hasCustomThumbnail && (
+                        <button
+                          type="button"
+                          disabled={uploadingThumb}
+                          onClick={() => void handleResetCustomThumbnail()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Usar frame do vídeo
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {thumbError && (
+                    <p className="text-xs text-rose-300">{thumbError}</p>
+                  )}
+                </div>
+              </div>
+
               <div className="border-t border-white/10 pt-4">
                 <div className="mb-3 flex items-center gap-2 text-xs font-medium text-slate-300">
                   <Smartphone className="h-4 w-4 text-violet-400" />
@@ -731,6 +912,12 @@ export const ImportView: React.FC<ImportViewProps> = ({ onJobStarted }) => {
                   videoUrl={getStagedStreamUrl(stagedId)}
                   aspectRatio={aspectRatio}
                   framing={framing}
+                  bannerTitle={
+                    fixedTitle.trim() ||
+                    inspectedMeta.originalName.replace(/\.[^.]+$/, '') ||
+                    'TÍTULO DO VÍDEO'
+                  }
+                  coverImageUrl={getStagedCoverUrl(stagedId, thumbVersion)}
                   controls
                 />
               </div>

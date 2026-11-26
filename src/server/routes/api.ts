@@ -19,7 +19,9 @@ import {
   streamVideoWithRange,
 } from '../services/exportService.ts';
 import {
+  extractCoverImageJpeg,
   generateStudioBgmTrack,
+  normalizeCoverImageJpeg,
   probeAudioFile,
   probeVideo,
   validateMp4Integrity,
@@ -38,6 +40,7 @@ import {
   loadJobRecord,
   loadStagedSource,
   safeUnlink,
+  sanitizeId,
   saveStagedSource,
 } from '../services/fileManager.ts';
 import {
@@ -45,11 +48,16 @@ import {
   DEFAULT_FRAMING,
   DEFAULT_SUBTITLE_STYLE,
   getClipDraft,
+  getOrGenerateClipCoverPath,
+  getOrGenerateJobThumbnailPath,
   restoreOriginalClip,
   retryJob,
   retrySingleClip,
   saveClipDraft,
   updateAndRerenderClip,
+  updateClipCoverFromTimestamp,
+  updateClipCoverFromUpload,
+  updateJobVisualIdentity,
 } from '../services/jobManager.ts';
 import {
   analyzeVideoUrl,
@@ -137,6 +145,41 @@ const audioUpload = multer({
       cb(
         new Error(
           `Formato de áudio "${ext || file.mimetype}" não compatível. Envie MP3, WAV, M4A, AAC ou OGG.`
+        )
+      );
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+const ALLOWED_IMAGE_EXTENSIONS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+]);
+
+const coverUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      cb(null, getTempUploadDir());
+    },
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
+      cb(null, `cover_${Date.now()}_${randomUUID().slice(0, 8)}${ext}`);
+    },
+  }),
+  limits: {
+    fileSize: 20 * 1024 * 1024,
+  },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const mimeOk = file.mimetype.startsWith('image/');
+    if (!ALLOWED_IMAGE_EXTENSIONS.has(ext) && !mimeOk) {
+      cb(
+        new Error(
+          `Formato de imagem "${ext || file.mimetype}" não compatível. Envie JPG, PNG ou WebP.`
         )
       );
       return;
@@ -239,6 +282,11 @@ function parseCutConfig(raw: Record<string, unknown>): CutConfig {
     ),
   };
 
+  const fixedTitle =
+    typeof raw.fixedTitle === 'string' && raw.fixedTitle.trim()
+      ? raw.fixedTitle.trim().slice(0, 100)
+      : undefined;
+
   return {
     clipDurationSec,
     minDuration,
@@ -249,6 +297,7 @@ function parseCutConfig(raw: Record<string, unknown>): CutConfig {
     aspectRatio,
     framing,
     subtitleStyle,
+    ...(fixedTitle ? { fixedTitle } : {}),
   };
 }
 
@@ -501,6 +550,110 @@ export function createApiRouter(): express.Router {
     );
   });
 
+  // Extract & serve fixed uploaded thumbnail (if present) or representative auto-cover for 9:16 preview
+  router.get('/staged/:stagedId/cover', async (req, res) => {
+    const staged = loadStagedSource(req.params.stagedId);
+    if (!staged) {
+      res.status(404).json({ error: 'Vídeo temporário não encontrado ou expirado.' });
+      return;
+    }
+    const safeId = sanitizeId(staged.stagedId);
+    if (staged.fixedThumbnailFilename) {
+      const customThumbPath = path.join(
+        getStagedDir(),
+        path.basename(staged.fixedThumbnailFilename)
+      );
+      if (fs.existsSync(customThumbPath) && fs.statSync(customThumbPath).size >= 1024) {
+        res.setHeader('Content-Type', 'image/jpeg');
+        res.setHeader('Cache-Control', 'no-store');
+        res.sendFile(customThumbPath);
+        return;
+      }
+    }
+
+    const coverPath = path.join(getStagedDir(), `${safeId}_cover.jpg`);
+    if (!fs.existsSync(coverPath) || fs.statSync(coverPath).size < 1024) {
+      const sampleTs = Math.max(0.2, (staged.metadata.durationSec || 2) * 0.45);
+      const ok = await extractCoverImageJpeg(staged.filePath, sampleTs, coverPath);
+      if (!ok) {
+        const fallbackOk = await extractCoverImageJpeg(staged.filePath, 0.1, coverPath);
+        if (!fallbackOk) {
+          res.status(422).json({ error: 'Não foi possível extrair imagem de capa do vídeo.' });
+          return;
+        }
+      }
+    }
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(coverPath);
+  });
+
+  // Update fixed title and/or upload fixed thumbnail associated with the staged original video
+  router.post(
+    '/staged/:stagedId/visual-identity',
+    coverUpload.single('thumbnail'),
+    async (req, res) => {
+      const tempFile = req.file;
+      try {
+        const staged = loadStagedSource(req.params.stagedId);
+        if (!staged) {
+          res.status(404).json({ error: 'Vídeo temporário não encontrado ou expirado.' });
+          return;
+        }
+        const safeId = sanitizeId(staged.stagedId);
+
+        if (typeof req.body?.fixedTitle === 'string') {
+          const clean = req.body.fixedTitle.trim().slice(0, 100);
+          staged.fixedTitle = clean || undefined;
+        }
+
+        if (tempFile) {
+          const thumbFilename = `${safeId}_thumb.jpg`;
+          const thumbDest = path.join(getStagedDir(), thumbFilename);
+          await normalizeCoverImageJpeg(tempFile.path, thumbDest);
+          staged.fixedThumbnailFilename = thumbFilename;
+          staged.fixedThumbnailUpdatedAt = Date.now();
+        }
+
+        saveStagedSource(staged);
+        res.json({
+          ok: true,
+          stagedId: staged.stagedId,
+          fixedTitle: staged.fixedTitle,
+          fixedThumbnailFilename: staged.fixedThumbnailFilename,
+          fixedThumbnailUpdatedAt: staged.fixedThumbnailUpdatedAt,
+        });
+      } catch (err) {
+        res.status(422).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Falha ao salvar a identidade visual do vídeo.',
+        });
+      } finally {
+        safeUnlink(tempFile?.path);
+      }
+    }
+  );
+
+  // Remove uploaded custom thumbnail on staged video (reverts to representative frame)
+  router.delete('/staged/:stagedId/thumbnail', (req, res) => {
+    const staged = loadStagedSource(req.params.stagedId);
+    if (!staged) {
+      res.status(404).json({ error: 'Vídeo temporário não encontrado ou expirado.' });
+      return;
+    }
+    const safeId = sanitizeId(staged.stagedId);
+    if (staged.fixedThumbnailFilename) {
+      safeUnlink(path.join(getStagedDir(), path.basename(staged.fixedThumbnailFilename)));
+    }
+    safeUnlink(path.join(getStagedDir(), `${safeId}_thumb.jpg`));
+    staged.fixedThumbnailFilename = undefined;
+    staged.fixedThumbnailUpdatedAt = Date.now();
+    saveStagedSource(staged);
+    res.json({ ok: true, stagedId: staged.stagedId });
+  });
+
   // Start processing job directly from a validated stagedId (upload or link)
   router.post('/jobs/start', async (req, res) => {
     const stagedId = String(req.body?.stagedId || '').trim();
@@ -537,10 +690,38 @@ export function createApiRouter(): express.Router {
         fs.copyFileSync(staged.filePath, destPath);
         safeUnlink(staged.filePath);
       }
-      // Remove staged metadata JSON now that file is owned by the job
-      safeUnlink(path.join(getStagedDir(), `${stagedId}.json`));
+
+      // Preserve user-uploaded fixed thumbnail inside jobDir before cleaning staged files
+      let fixedThumbnailFilename: string | undefined;
+      const safeStagedId = sanitizeId(stagedId);
+      if (staged.fixedThumbnailFilename) {
+        const stagedThumbPath = path.join(
+          getStagedDir(),
+          path.basename(staged.fixedThumbnailFilename)
+        );
+        if (fs.existsSync(stagedThumbPath) && fs.statSync(stagedThumbPath).size >= 1024) {
+          const jobThumbPath = path.join(jobDir, 'fixed_thumbnail.jpg');
+          try {
+            fs.renameSync(stagedThumbPath, jobThumbPath);
+          } catch {
+            fs.copyFileSync(stagedThumbPath, jobThumbPath);
+            safeUnlink(stagedThumbPath);
+          }
+          fixedThumbnailFilename = 'fixed_thumbnail.jpg';
+        }
+      }
+
+      // Remove staged metadata JSON & temporary cover now that assets are owned by the job
+      safeUnlink(path.join(getStagedDir(), `${safeStagedId}.json`));
+      safeUnlink(path.join(getStagedDir(), `${safeStagedId}_cover.jpg`));
+      safeUnlink(path.join(getStagedDir(), `${safeStagedId}_thumb.jpg`));
 
       const config = parseCutConfig((req.body?.config as Record<string, unknown>) || req.body || {});
+      const explicitFixedTitle =
+        typeof req.body?.fixedTitle === 'string' && req.body.fixedTitle.trim()
+          ? req.body.fixedTitle.trim().slice(0, 100)
+          : config.fixedTitle || staged.fixedTitle;
+
       const simulateFailure =
         typeof req.body?.simulateFailure === 'string'
           ? req.body.simulateFailure
@@ -553,6 +734,8 @@ export function createApiRouter(): express.Router {
         sourcePath: destPath,
         sourceMeta: staged.metadata,
         config,
+        fixedTitle: explicitFixedTitle,
+        fixedThumbnailFilename,
         simulateFailure,
       });
 
@@ -768,6 +951,113 @@ export function createApiRouter(): express.Router {
       });
     }
   });
+
+  router.get('/jobs/:jobId/thumbnail', async (req, res) => {
+    try {
+      const thumbPath = await getOrGenerateJobThumbnailPath(req.params.jobId);
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'no-store');
+      res.sendFile(thumbPath);
+    } catch (err) {
+      res.status(404).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Thumbnail do vídeo original não encontrada.',
+      });
+    }
+  });
+
+  router.post(
+    '/jobs/:jobId/visual-identity',
+    coverUpload.single('thumbnail'),
+    async (req, res) => {
+      const tempFile = req.file;
+      try {
+        const rerenderClips =
+          req.body?.rerenderClips === true ||
+          req.body?.rerenderClips === 'true';
+        const job = await updateJobVisualIdentity(req.params.jobId, {
+          fixedTitle:
+            typeof req.body?.fixedTitle === 'string'
+              ? req.body.fixedTitle
+              : undefined,
+          tempThumbnailPath: tempFile?.path,
+          rerenderClips,
+        });
+        res.json({ job });
+      } catch (err) {
+        res.status(422).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Falha ao atualizar a identidade visual do projeto.',
+        });
+      } finally {
+        safeUnlink(tempFile?.path);
+      }
+    }
+  );
+
+  router.get('/jobs/:jobId/clips/:clipId/cover', async (req, res) => {
+    try {
+      const coverPath = await getOrGenerateClipCoverPath(
+        req.params.jobId,
+        req.params.clipId
+      );
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'no-store');
+      res.sendFile(coverPath);
+    } catch (err) {
+      res.status(404).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Imagem de capa do corte não encontrada.',
+      });
+    }
+  });
+
+  router.post(
+    '/jobs/:jobId/clips/:clipId/cover',
+    coverUpload.single('cover'),
+    async (req, res) => {
+      const tempFile = req.file;
+      try {
+        if (tempFile) {
+          const result = await updateClipCoverFromUpload(
+            req.params.jobId,
+            req.params.clipId,
+            tempFile.path
+          );
+          res.json(result);
+          return;
+        }
+        const timestampSec = Number(req.body?.timestampSec);
+        if (!Number.isFinite(timestampSec) || timestampSec < 0) {
+          res.status(400).json({
+            error: 'Envie uma imagem de capa ou informe timestampSec válido.',
+          });
+          return;
+        }
+        const result = await updateClipCoverFromTimestamp(
+          req.params.jobId,
+          req.params.clipId,
+          timestampSec
+        );
+        res.json(result);
+      } catch (err) {
+        res.status(422).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Falha ao atualizar a imagem de capa do corte.',
+        });
+      } finally {
+        safeUnlink(tempFile?.path);
+      }
+    }
+  );
 
   router.post(
     '/jobs/:jobId/audio-assets',

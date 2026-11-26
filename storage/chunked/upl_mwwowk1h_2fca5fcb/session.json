@@ -1,0 +1,32 @@
+{
+  "uploadId": "upl_mwwowk1h_2fca5fcb",
+  "sessionToken": "f4ab27a95d50b7c528fe736b19164f7e4276d6929d7286979da0a437e4173997",
+  "filename": "teste_desafio.mp4",
+  "mimeType": "video/mp4",
+  "fileSize": 205537,
+  "chunkSize": 5242880,
+  "totalChunks": 1,
+  "status": "ready",
+  "assemblyProgress": 100,
+  "detail": "Vídeo montado, íntegro (SHA-256) e validado via FFprobe.",
+  "createdAt": "2026-11-25T22:23:12.245Z",
+  "updatedAt": "2026-11-25T22:23:12.378Z",
+  "assembledFileSha256": "017ce1a6449e360573e396121054bf5cf9e2ffbcae4d17e67ec0ef8dc5d9d5bf",
+  "stagedId": "stg_mwwowk27_800863c2",
+  "metadata": {
+    "filename": "stg_mwwowk27_800863c2.mp4",
+    "originalName": "teste_desafio.mp4",
+    "mimeType": "video/mp4",
+    "sizeBytes": 205537,
+    "durationSec": 16,
+    "width": 1280,
+    "height": 720,
+    "aspectRatioLabel": "16:9 (Horizontal)",
+    "rotation": 0,
+    "fps": 24,
+    "videoCodec": "h264",
+    "audioCodec": "aac",
+    "hasAudio": true,
+    "bitrate": 102768
+  }
+}

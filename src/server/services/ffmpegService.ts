@@ -653,6 +653,162 @@ export async function extractSampleFramesJpeg(
   return results;
 }
 
+export async function probeImageDimensions(
+  imagePath: string
+): Promise<{ width: number; height: number }> {
+  const res = await runProcess(
+    'ffprobe',
+    [
+      '-v',
+      'error',
+      '-select_streams',
+      'v:0',
+      '-show_entries',
+      'stream=width,height',
+      '-of',
+      'json',
+      imagePath,
+    ],
+    { timeoutMs: 10000 }
+  );
+  if (res.code !== 0) {
+    return { width: 1280, height: 720 };
+  }
+  try {
+    const parsed = JSON.parse(res.stdout) as {
+      streams?: Array<{ width?: number; height?: number }>;
+    };
+    const st = parsed.streams?.[0];
+    if (st?.width && st?.height) {
+      return { width: st.width, height: st.height };
+    }
+  } catch {
+    // fallback
+  }
+  return { width: 1280, height: 720 };
+}
+
+export async function extractCoverImageJpeg(
+  videoPath: string,
+  timestampSec: number,
+  outputPath: string
+): Promise<boolean> {
+  const safeTs = Math.max(0, Number(timestampSec) || 0);
+  const res = await runProcess(
+    'ffmpeg',
+    [
+      '-y',
+      '-ss',
+      safeTs.toFixed(2),
+      '-i',
+      videoPath,
+      '-vframes',
+      '1',
+      '-q:v',
+      '2',
+      outputPath,
+    ],
+    { timeoutMs: 20000 }
+  );
+  if (res.code !== 0 || !fs.existsSync(outputPath)) {
+    return false;
+  }
+  const stat = fs.statSync(outputPath);
+  return stat.size >= 1024;
+}
+
+export async function normalizeCoverImageJpeg(
+  inputImagePath: string,
+  outputPath: string
+): Promise<{ width: number; height: number }> {
+  const res = await runProcess(
+    'ffmpeg',
+    [
+      '-y',
+      '-i',
+      inputImagePath,
+      '-vframes',
+      '1',
+      '-vf',
+      "scale='min(2160,iw)':-2",
+      '-q:v',
+      '2',
+      outputPath,
+    ],
+    { timeoutMs: 20000 }
+  );
+  if (res.code !== 0 || !fs.existsSync(outputPath) || fs.statSync(outputPath).size < 1024) {
+    throw new Error('Não foi possível processar a imagem de capa enviada.');
+  }
+  return probeImageDimensions(outputPath);
+}
+
+export async function selectAndExtractCoverImage(params: {
+  videoPath: string;
+  startTime: number;
+  endTime: number;
+  outputPath: string;
+  workDir: string;
+}): Promise<{ timestampSec: number; width: number; height: number }> {
+  const { videoPath, startTime, endTime, outputPath, workDir } = params;
+  const span = Math.max(0.5, endTime - startTime);
+  const candidatesTs =
+    span >= 2.0
+      ? [startTime + span * 0.25, startTime + span * 0.5, startTime + span * 0.75]
+      : [startTime + span * 0.5];
+
+  let bestPath: string | null = null;
+  let bestScore = -1;
+  let bestTs = candidatesTs[0];
+  const tempFiles: string[] = [];
+
+  try {
+    for (let i = 0; i < candidatesTs.length; i++) {
+      const ts = Math.max(0, Math.round(candidatesTs[i] * 100) / 100);
+      const candPath = path.join(
+        workDir,
+        `.cover_cand_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}.jpg`
+      );
+      tempFiles.push(candPath);
+      const ok = await extractCoverImageJpeg(videoPath, ts, candPath);
+      if (!ok) continue;
+      const size = fs.statSync(candPath).size;
+      // Richer non-black frames carry higher JPEG entropy/size; prefer midpoint subtly on ties
+      const midBonus = i === 1 ? 1.04 : 1.0;
+      const score = size * midBonus;
+      if (score > bestScore) {
+        bestScore = score;
+        bestPath = candPath;
+        bestTs = ts;
+      }
+    }
+
+    if (!bestPath) {
+      const fallbackTs = Math.max(0, Math.min(startTime, 0.5));
+      const ok = await extractCoverImageJpeg(videoPath, fallbackTs, outputPath);
+      if (!ok) {
+        throw new Error('Não foi possível extrair a imagem de capa estática do vídeo.');
+      }
+      const dims = await probeImageDimensions(outputPath);
+      return { timestampSec: fallbackTs, ...dims };
+    }
+
+    fs.renameSync(bestPath, outputPath);
+    const dims = await probeImageDimensions(outputPath);
+    return { timestampSec: bestTs, ...dims };
+  } finally {
+    for (const f of tempFiles) {
+      if (f !== bestPath && fs.existsSync(f)) {
+        try {
+          fs.unlinkSync(f);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+}
+
 function hexToAssBgr(hex: string, alpha = '00'): string {
   const clean = hex.replace('#', '').trim();
   const full =
@@ -836,18 +992,19 @@ export function generateAssSubtitles(
   style: SubtitleStyle,
   targetW: number,
   targetH: number,
-  outputAssPath: string
+  outputAssPath: string,
+  options?: { fullFrameHeight?: number; isTopZone?: boolean }
 ): { dialogueCount: number } {
   // Normalize typography scale relative to 1080px short edge so 9:16, 1:1, and 16:9 stay crisp and legible on mobile without overflowing safe margins
   const widthScale = targetW / 1080;
-  const baseScale = Math.min(targetW, targetH) / 1080;
+  const baseScale = Math.min(targetW, options?.fullFrameHeight || targetH) / 1080;
   const scaledFontSize = Math.max(
     32,
     Math.round(style.fontSize * 2.15 * baseScale)
   );
 
   const primaryAss = hexToAssBgr(style.primaryColor || '#FFFFFF', '00');
-  const highlightAss = hexToAssBgr(style.highlightColor || '#A855F7', '00');
+  const highlightAss = hexToAssBgr(style.highlightColor || '#FACC15', '00');
   const outlineHex = style.outlineColor || '#000000';
   const backAss =
     style.preset === 'box'
@@ -858,7 +1015,10 @@ export function generateAssSubtitles(
       ? hexToAssBgr(style.backgroundColor || '#090A0F', '20')
       : hexToAssBgr(outlineHex, '00');
 
-  const bold = style.preset === 'viral' || style.preset === 'box' ? -1 : 0;
+  const bold =
+    style.preset === 'viral' || style.preset === 'box' || style.preset === 'clean'
+      ? -1
+      : 0;
   const borderStyle = style.preset === 'box' ? 3 : 1;
   const rawOutline =
     typeof style.outlineWidth === 'number'
@@ -881,6 +1041,8 @@ export function generateAssSubtitles(
   const marginV =
     style.position === 'middle'
       ? 0
+      : options?.isTopZone
+      ? Math.round(targetH * (style.position === 'bottom' ? 0.085 : 0.08))
       : Math.round(targetH * (style.position === 'bottom' ? 0.14 : 0.1));
   const marginLR = Math.round(targetW * 0.08);
 
@@ -932,6 +1094,186 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
   fs.writeFileSync(outputAssPath, header + lines.join('\n') + '\n', 'utf-8');
   return { dialogueCount: lines.length };
+}
+
+export function computeThreeZoneHeights(targetH: number): {
+  topH: number;
+  midH: number;
+  botH: number;
+} {
+  const topH = Math.round((targetH * 0.48) / 2) * 2;
+  const midH = Math.round((targetH * 0.08) / 2) * 2;
+  const botH = Math.max(2, targetH - topH - midH);
+  return { topH, midH, botH };
+}
+
+function wrapTitleLines(cleanUpper: string, maxCharsPerLine: number): string[] {
+  const words = cleanUpper.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return ['DESTAQUE DO VÍDEO'];
+  const lines: string[] = [];
+  let current = '';
+  for (const w of words) {
+    const candidate = current ? `${current} ${w}` : w;
+    if (candidate.length <= maxCharsPerLine || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = w;
+    }
+  }
+  if (current) lines.push(current);
+  if (lines.length <= 2) return lines;
+
+  // Reflow cleanly into at most 2 balanced lines if possible, else cap at 2 lines with ellipsis
+  const joined = words.join(' ');
+  const mid = Math.ceil(joined.length / 2);
+  let splitIdx = joined.lastIndexOf(' ', mid);
+  if (splitIdx < 4) splitIdx = joined.indexOf(' ', mid);
+  if (splitIdx > 0) {
+    const line1 = joined.slice(0, splitIdx).trim();
+    const rest = joined.slice(splitIdx + 1).trim();
+    if (line1.length <= maxCharsPerLine + 6 && rest.length <= maxCharsPerLine + 6) {
+      return [line1, rest];
+    }
+  }
+  const secondLine = lines.slice(1).join(' ');
+  const clippedSecond =
+    secondLine.length > maxCharsPerLine
+      ? `${secondLine.slice(0, Math.max(4, maxCharsPerLine - 1)).trim()}…`
+      : secondLine;
+  return [lines[0], clippedSecond];
+}
+
+export function generateTitleBannerAss(
+  title: string,
+  targetW: number,
+  midH: number,
+  outputAssPath: string
+): void {
+  const normalized = (title || 'DESTAQUE DO VÍDEO')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toUpperCase();
+  const capped =
+    normalized.length > 86 ? `${normalized.slice(0, 83).trim()}...` : normalized;
+
+  // Try 1 line for short titles, 2 balanced lines for medium/long titles so font stays bold, crisp, and never clips
+  let lines = capped.length <= 20 ? [capped] : wrapTitleLines(capped, 24);
+  if (lines.length === 1 && lines[0].length > 24) {
+    lines = wrapTitleLines(capped, 22);
+  }
+
+  const maxLineLen = Math.max(1, ...lines.map((l) => l.length));
+  const maxByHeight = Math.floor((midH * 0.80) / (lines.length * 1.15));
+  const maxByWidth = Math.floor((targetW * 0.88) / (maxLineLen * 0.68));
+  const fontSize = Math.max(20, Math.min(Math.round(midH * 0.43), maxByHeight, maxByWidth));
+
+  const yellowAss = hexToAssBgr('#FFE100', '00');
+  const outlineAss = hexToAssBgr('#240404', '00');
+  const marginLR = Math.round(targetW * 0.05);
+  const cx = Math.round(targetW / 2);
+  const cy = Math.round(midH / 2);
+  const outlinePx = Math.max(1.8, Math.round((midH * 0.018) * 10) / 10);
+  const shadowPx = Math.max(2, Math.round((midH * 0.028) * 10) / 10);
+
+  const header = `[Script Info]
+ScriptType: v4.00+
+PlayResX: ${targetW}
+PlayResY: ${midH}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Banner,DejaVu Sans,${fontSize},${yellowAss},${yellowAss},${outlineAss},&H70000000,-1,0,0,0,98,104,1.2,0,1,${outlinePx},${shadowPx},5,${marginLR},${marginLR},0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+`;
+  const escaped = lines.map((l) => escapeAssText(l)).join('\\N');
+  const dialogue = `Dialogue: 0,0:00:00.00,9:59:59.00,Banner,,0,0,0,,{\\an5\\pos(${cx},${cy})}${escaped}\n`;
+  fs.writeFileSync(outputAssPath, header + dialogue, 'utf-8');
+}
+
+export async function generateDimensionalBannerAssets(
+  targetW: number,
+  midH: number,
+  bannerBgPath: string,
+  bottomShadowPath: string,
+  topShadowPath: string
+): Promise<{ hasTopShadow: boolean; hasBottomShadow: boolean; bottomShadowH: number; topShadowH: number }> {
+  const bottomShadowH = Math.max(12, Math.round(midH * 0.15));
+  const topShadowH = Math.max(8, Math.round(midH * 0.07));
+
+  // Rich crimson gradient + subtle edge vignette + crisp top highlight & bottom dark bevel
+  const bannerVf =
+    `format=rgb24,geq=` +
+    `r='if(lt(Y,3),248,if(gte(Y,H-4),69,clip((132+98*(1-abs(Y/H-0.44)*1.3))*(1-0.14*pow(2*X/W-1,2)),0,255)))':` +
+    `g='if(lt(Y,3),113,if(gte(Y,H-4),10,clip((16+22*(1-abs(Y/H-0.44)*1.3))*(1-0.14*pow(2*X/W-1,2)),0,255)))':` +
+    `b='if(lt(Y,3),113,if(gte(Y,H-4),10,clip((18+24*(1-abs(Y/H-0.44)*1.3))*(1-0.14*pow(2*X/W-1,2)),0,255)))'`;
+
+  const bannerRes = await runProcess(
+    'ffmpeg',
+    [
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      `color=c=black:s=${targetW}x${midH}:d=0.1`,
+      '-vf',
+      bannerVf,
+      '-frames:v',
+      '1',
+      bannerBgPath,
+    ],
+    { timeoutMs: 15000 }
+  );
+  if (bannerRes.code !== 0 || !fs.existsSync(bannerBgPath)) {
+    throw new Error('Falha ao gerar o fundo dimensional da faixa central.');
+  }
+
+  // Soft cast drop shadow below the red ribbon over the lower static thumbnail
+  const bottomShadowRes = await runProcess(
+    'ffmpeg',
+    [
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      `color=c=black:s=${targetW}x${bottomShadowH}:d=0.1`,
+      '-vf',
+      "format=rgba,geq=r=0:g=0:b=0:a='clip(175*pow(1-Y/(H-1),1.65),0,255)'",
+      '-frames:v',
+      '1',
+      bottomShadowPath,
+    ],
+    { timeoutMs: 15000 }
+  );
+
+  // Subtle top seam shadow separating the top 48% video from the raised central banner
+  const topShadowRes = await runProcess(
+    'ffmpeg',
+    [
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      `color=c=black:s=${targetW}x${topShadowH}:d=0.1`,
+      '-vf',
+      "format=rgba,geq=r=0:g=0:b=0:a='clip(105*pow(Y/(H-1),1.5),0,255)'",
+      '-frames:v',
+      '1',
+      topShadowPath,
+    ],
+    { timeoutMs: 15000 }
+  );
+
+  return {
+    hasTopShadow: topShadowRes.code === 0 && fs.existsSync(topShadowPath),
+    hasBottomShadow: bottomShadowRes.code === 0 && fs.existsSync(bottomShadowPath),
+    bottomShadowH,
+    topShadowH,
+  };
 }
 
 export function generateOverlaysAss(
@@ -1101,6 +1443,8 @@ export async function renderClipMp4(params: {
   framing: ClipFraming;
   subtitleStyle: SubtitleStyle;
   subtitles: SubtitleSegment[];
+  title?: string;
+  coverImagePath?: string;
   segments?: TimelineVideoSegment[];
   textOverlays?: TextOverlayItem[];
   audioSettings?: ClipAudioSettings;
@@ -1117,6 +1461,8 @@ export async function renderClipMp4(params: {
     framing,
     subtitleStyle,
     subtitles,
+    title,
+    coverImagePath,
     segments,
     textOverlays,
     audioSettings,
@@ -1155,9 +1501,22 @@ export async function renderClipMp4(params: {
     aspectRatio
   );
 
+  const isThreeZone = aspectRatio === '9:16';
+  const { topH, midH, botH } = computeThreeZoneHeights(targetH);
+  const subRegionH = isThreeZone ? topH : targetH;
+  const outFps = Math.max(24, Math.min(60, Math.round(sourceMeta.fps || 30)));
+
   const safeBase = path.basename(outputFilename, '.mp4');
   const assFilename = `${safeBase}.ass`;
   const assPath = path.join(jobDir, assFilename);
+  const bannerAssFilename = `${safeBase}.banner.ass`;
+  const bannerAssPath = path.join(jobDir, bannerAssFilename);
+  const bannerBgFilename = `${safeBase}.banner_bg.png`;
+  const bannerBgPath = path.join(jobDir, bannerBgFilename);
+  const bannerBottomShadowFilename = `${safeBase}.banner_shadow_b.png`;
+  const bannerBottomShadowPath = path.join(jobDir, bannerBottomShadowFilename);
+  const bannerTopShadowFilename = `${safeBase}.banner_shadow_t.png`;
+  const bannerTopShadowPath = path.join(jobDir, bannerTopShadowFilename);
   const overlaysAssFilename = `${safeBase}.overlays.ass`;
   const overlaysAssPath = path.join(jobDir, overlaysAssFilename);
   const srtFilename = `${safeBase}.srt`;
@@ -1165,6 +1524,45 @@ export async function renderClipMp4(params: {
   const tempOutputFilename = `${safeBase}.rendering.mp4`;
   const tempOutputPath = path.join(jobDir, tempOutputFilename);
   const finalOutputPath = path.join(jobDir, path.basename(outputFilename));
+
+  let resolvedCoverPath: string | null = null;
+  let coverDims = { width: 1280, height: 720 };
+  let bannerAssetsMeta: {
+    hasTopShadow: boolean;
+    hasBottomShadow: boolean;
+    bottomShadowH: number;
+    topShadowH: number;
+  } | null = null;
+  if (isThreeZone) {
+    if (coverImagePath && fs.existsSync(coverImagePath) && fs.statSync(coverImagePath).size >= 1024) {
+      resolvedCoverPath = coverImagePath;
+      coverDims = await probeImageDimensions(resolvedCoverPath);
+    } else {
+      const autoCoverPath = path.join(jobDir, `${safeBase}_cover.jpg`);
+      const extracted = await selectAndExtractCoverImage({
+        videoPath: path.join(jobDir, sourceFilename),
+        startTime: activeSegments[0].sourceStart,
+        endTime: activeSegments[activeSegments.length - 1].sourceEnd,
+        outputPath: autoCoverPath,
+        workDir: jobDir,
+      });
+      resolvedCoverPath = autoCoverPath;
+      coverDims = { width: extracted.width, height: extracted.height };
+    }
+    generateTitleBannerAss(title || 'DESTAQUE DO VÍDEO', targetW, midH, bannerAssPath);
+    bannerAssetsMeta = await generateDimensionalBannerAssets(
+      targetW,
+      midH,
+      bannerBgPath,
+      bannerBottomShadowPath,
+      bannerTopShadowPath
+    );
+  } else {
+    if (fs.existsSync(bannerAssPath)) fs.unlinkSync(bannerAssPath);
+    if (fs.existsSync(bannerBgPath)) fs.unlinkSync(bannerBgPath);
+    if (fs.existsSync(bannerBottomShadowPath)) fs.unlinkSync(bannerBottomShadowPath);
+    if (fs.existsSync(bannerTopShadowPath)) fs.unlinkSync(bannerTopShadowPath);
+  }
 
   const validSubtitles = subtitles.filter(
     (s) => s.text.trim().length > 0 && s.end > s.start
@@ -1185,8 +1583,9 @@ export async function renderClipMp4(params: {
       validSubtitles,
       subtitleStyle,
       targetW,
-      targetH,
-      assPath
+      subRegionH,
+      assPath,
+      isThreeZone ? { fullFrameHeight: targetH, isTopZone: true } : undefined
     );
     expectedDialogueCount = assResult.dialogueCount;
     if (expectedDialogueCount === 0 || !fs.existsSync(assPath)) {
@@ -1282,26 +1681,7 @@ export async function renderClipMp4(params: {
     }
   }
 
-  if (fitWithBlur) {
-    const zoomW = Math.round((targetW * zoom) / 2) * 2;
-    const zoomH = Math.round((targetH * zoom) / 2) * 2;
-    filterParts.push(
-      `${videoBaseLabel}${preCropFilter}split=2[bg][fg];` +
-        `[bg]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},boxblur=20:5,eq=brightness=-0.12,setsar=1[bgblur];` +
-        `[fg]scale=${zoomW}:${zoomH}:force_original_aspect_ratio=decrease,setsar=1[fgfit];` +
-        `[bgblur][fgfit]overlay=(W-w)/2:(H-h)/2,crop=${targetW}:${targetH}:'max(0,min(iw-ow,floor((iw-ow)/2)))':'max(0,min(ih-oh,floor((ih-oh)/2)))',setsar=1${assChain}[vout]`
-    );
-  } else {
-    const scaledW = Math.round((targetW * zoom) / 2) * 2;
-    const scaledH = Math.round((targetH * zoom) / 2) * 2;
-    const cropXExpr = `max(0,min(iw-ow,floor((iw-ow)/2+(${panX.toFixed(3)})*(iw-ow)/2)))`;
-    const cropYExpr = `max(0,min(ih-oh,floor((ih-oh)/2+(${panY.toFixed(3)})*(ih-oh)/2)))`;
-    filterParts.push(
-      `${videoBaseLabel}${preCropFilter}scale=${scaledW}:${scaledH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH}:'${cropXExpr}':'${cropYExpr}',setsar=1${assChain}[vout]`
-    );
-  }
-
-  // Audio inputs and mixing (video volume + optional background music track)
+  // Audio & optional static cover inputs (track exact input indices before building cover filter!)
   const bgm = audioSettings?.bgm || null;
   let bgmRelPath: string | null = null;
   if (bgm?.filename) {
@@ -1344,6 +1724,112 @@ export async function renderClipMp4(params: {
       args.push('-stream_loop', '-1');
     }
     args.push('-i', bgmRelPath);
+  }
+
+  let coverInputIdx = -1;
+  let bannerBgInputIdx = -1;
+  let bannerTopShadowIdx = -1;
+  let bannerBottomShadowIdx = -1;
+  if (isThreeZone && resolvedCoverPath) {
+    coverInputIdx = nextInputIdx++;
+    const coverRelPath = path.relative(jobDir, resolvedCoverPath);
+    args.push('-framerate', String(outFps), '-loop', '1', '-i', coverRelPath);
+
+    bannerBgInputIdx = nextInputIdx++;
+    args.push('-framerate', String(outFps), '-loop', '1', '-i', bannerBgFilename);
+
+    if (bannerAssetsMeta?.hasTopShadow) {
+      bannerTopShadowIdx = nextInputIdx++;
+      args.push('-framerate', String(outFps), '-loop', '1', '-i', bannerTopShadowFilename);
+    }
+    if (bannerAssetsMeta?.hasBottomShadow) {
+      bannerBottomShadowIdx = nextInputIdx++;
+      args.push('-framerate', String(outFps), '-loop', '1', '-i', bannerBottomShadowFilename);
+    }
+  }
+
+  if (isThreeZone && coverInputIdx >= 0 && bannerBgInputIdx >= 0) {
+    // 1) Top 48% Video Region + Unchanged Subtitles inside upper region
+    if (fitWithBlur) {
+      const zoomW = Math.round((targetW * zoom) / 2) * 2;
+      const zoomH = Math.round((topH * zoom) / 2) * 2;
+      filterParts.push(
+        `${videoBaseLabel}${preCropFilter}split=2[bg][fg];` +
+          `[bg]scale=${targetW}:${topH}:force_original_aspect_ratio=increase,crop=${targetW}:${topH},boxblur=20:5,eq=brightness=-0.12,setsar=1[bgblur];` +
+          `[fg]scale=${zoomW}:${zoomH}:force_original_aspect_ratio=decrease,setsar=1[fgfit];` +
+          `[bgblur][fgfit]overlay=(W-w)/2:(H-h)/2,crop=${targetW}:${topH}:'max(0,min(iw-ow,floor((iw-ow)/2)))':'max(0,min(ih-oh,floor((ih-oh)/2)))',fps=${outFps},setsar=1,format=yuv420p${subFilter}[vtop_ready]`
+      );
+    } else {
+      const scaledW = Math.round((targetW * zoom) / 2) * 2;
+      const scaledH = Math.round((topH * zoom) / 2) * 2;
+      const cropXExpr = `max(0,min(iw-ow,floor((iw-ow)/2+(${panX.toFixed(3)})*(iw-ow)/2)))`;
+      const cropYExpr = `max(0,min(ih-oh,floor((ih-oh)/2+(${panY.toFixed(3)})*(ih-oh)/2)))`;
+      filterParts.push(
+        `${videoBaseLabel}${preCropFilter}scale=${scaledW}:${scaledH}:force_original_aspect_ratio=increase,crop=${targetW}:${topH}:'${cropXExpr}':'${cropYExpr}',fps=${outFps},setsar=1,format=yuv420p${subFilter}[vtop_ready]`
+      );
+    }
+
+    // 2) Middle 8% Dimensional Crimson Gradient Banner + Yellow Uppercase Display Title
+    filterParts.push(
+      `[${bannerBgInputIdx}:v]setsar=1,format=yuv420p,ass=${bannerAssFilename}[vmid_ready]`
+    );
+
+    // 3) Bottom 44% Fixed Static Thumbnail (never animated, aspect-ratio preserved)
+    const coverRatio = Math.max(0.1, coverDims.width) / Math.max(1, coverDims.height);
+    const botRatio = targetW / botH;
+    const ratioDrift = coverRatio / botRatio;
+    if (ratioDrift >= 0.62 && ratioDrift <= 1.85) {
+      filterParts.push(
+        `[${coverInputIdx}:v]scale=${targetW}:${botH}:force_original_aspect_ratio=increase,crop=${targetW}:${botH}:(iw-ow)/2:(ih-oh)/2,setsar=1,format=yuv420p[vbot_ready]`
+      );
+    } else {
+      // Extreme aspect ratio cover: preserve full subject with subtle matching backdrop blur
+      filterParts.push(
+        `[${coverInputIdx}:v]split=2[cbg][cfg];` +
+          `[cbg]scale=${targetW}:${botH}:force_original_aspect_ratio=increase,crop=${targetW}:${botH},boxblur=20:5,eq=brightness=-0.12,setsar=1[cbgb];` +
+          `[cfg]scale=${targetW}:${botH}:force_original_aspect_ratio=decrease,setsar=1[cfgf];` +
+          `[cbgb][cfgf]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[vbot_ready]`
+      );
+    }
+
+    // Stack Top (48%) + Middle (8%) + Bottom (44%) seamlessly, then cast subtle top & bottom drop shadows from central ribbon
+    const hasBothShadows = bannerTopShadowIdx >= 0 && bannerBottomShadowIdx >= 0;
+    if (hasBothShadows && bannerAssetsMeta) {
+      const topY = Math.max(0, topH - bannerAssetsMeta.topShadowH);
+      const botY = topH + midH;
+      filterParts.push(
+        `[vtop_ready][vmid_ready][vbot_ready]vstack=inputs=3:shortest=1[vstacked]`,
+        `[vstacked][${bannerTopShadowIdx}:v]overlay=0:${topY}:shortest=1:format=auto[vsh1]`,
+        `[vsh1][${bannerBottomShadowIdx}:v]overlay=0:${botY}:shortest=1:format=auto,format=yuv420p${overlayFilter}[vout]`
+      );
+    } else if (bannerBottomShadowIdx >= 0) {
+      const botY = topH + midH;
+      filterParts.push(
+        `[vtop_ready][vmid_ready][vbot_ready]vstack=inputs=3:shortest=1[vstacked]`,
+        `[vstacked][${bannerBottomShadowIdx}:v]overlay=0:${botY}:shortest=1:format=auto,format=yuv420p${overlayFilter}[vout]`
+      );
+    } else {
+      filterParts.push(
+        `[vtop_ready][vmid_ready][vbot_ready]vstack=inputs=3:shortest=1${overlayFilter}[vout]`
+      );
+    }
+  } else if (fitWithBlur) {
+    const zoomW = Math.round((targetW * zoom) / 2) * 2;
+    const zoomH = Math.round((targetH * zoom) / 2) * 2;
+    filterParts.push(
+      `${videoBaseLabel}${preCropFilter}split=2[bg][fg];` +
+        `[bg]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},boxblur=20:5,eq=brightness=-0.12,setsar=1[bgblur];` +
+        `[fg]scale=${zoomW}:${zoomH}:force_original_aspect_ratio=decrease,setsar=1[fgfit];` +
+        `[bgblur][fgfit]overlay=(W-w)/2:(H-h)/2,crop=${targetW}:${targetH}:'max(0,min(iw-ow,floor((iw-ow)/2)))':'max(0,min(ih-oh,floor((ih-oh)/2)))',setsar=1${assChain}[vout]`
+    );
+  } else {
+    const scaledW = Math.round((targetW * zoom) / 2) * 2;
+    const scaledH = Math.round((targetH * zoom) / 2) * 2;
+    const cropXExpr = `max(0,min(iw-ow,floor((iw-ow)/2+(${panX.toFixed(3)})*(iw-ow)/2)))`;
+    const cropYExpr = `max(0,min(ih-oh,floor((ih-oh)/2+(${panY.toFixed(3)})*(ih-oh)/2)))`;
+    filterParts.push(
+      `${videoBaseLabel}${preCropFilter}scale=${scaledW}:${scaledH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH}:'${cropXExpr}':'${cropYExpr}',setsar=1${assChain}[vout]`
+    );
   }
 
   const videoVolume = audioSettings?.videoMuted
@@ -1526,6 +2012,20 @@ export async function renderClipMp4(params: {
     }
   }
 
+  if (isThreeZone) {
+    const bannerConfirmed =
+      ffmpegStderr.includes('Added subtitle file:') &&
+      ffmpegStderr.includes(bannerAssFilename);
+    if (!bannerConfirmed) {
+      if (fs.existsSync(tempOutputPath)) {
+        fs.unlinkSync(tempOutputPath);
+      }
+      throw new Error(
+        'A faixa central de título não foi confirmada pelo filtro libass do FFmpeg durante a renderização.'
+      );
+    }
+  }
+
   if (onProgress) onProgress(98);
 
   const report = await validateMp4Integrity(tempOutputPath);
@@ -1541,6 +2041,8 @@ export async function renderClipMp4(params: {
   fs.renameSync(tempOutputPath, finalOutputPath);
   report.subtitlesBurned = wantsBurnedSubtitles;
   report.overlaysBurned = wantsOverlays;
+  report.layout3ZoneApplied = isThreeZone;
+  report.bannerTitleBurned = isThreeZone;
   report.srtAvailable = fs.existsSync(srtPath);
   if (onProgress) onProgress(100);
   return report;

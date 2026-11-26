@@ -115,6 +115,8 @@ export interface ClipEditorSnapshot {
   framing: ClipFraming;
   subtitleStyle: SubtitleStyle;
   subtitles: SubtitleSegment[];
+  coverImageFilename?: string;
+  coverTimestampSec?: number;
 }
 
 export interface ClipEditorDraft extends ClipEditorSnapshot {
@@ -160,6 +162,8 @@ export interface ClipValidationReport {
   moovValid: boolean;
   subtitlesBurned?: boolean;
   overlaysBurned?: boolean;
+  layout3ZoneApplied?: boolean;
+  bannerTitleBurned?: boolean;
   srtAvailable?: boolean;
   checkedAt: string;
   error?: string;
@@ -180,6 +184,9 @@ export interface ClipItem {
   framing: ClipFraming;
   subtitleStyle: SubtitleStyle;
   subtitles: SubtitleSegment[];
+  coverImageFilename?: string;
+  coverTimestampSec?: number;
+  coverUpdatedAt?: number;
   segments?: TimelineVideoSegment[];
   textOverlays?: TextOverlayItem[];
   audioSettings?: ClipAudioSettings;
@@ -207,6 +214,7 @@ export interface CutConfig {
   aspectRatio: AspectRatioOption; // default '9:16'
   framing: ClipFraming;
   subtitleStyle: SubtitleStyle;
+  fixedTitle?: string;
 }
 
 export interface BatchStats {
@@ -247,6 +255,9 @@ export interface JobRecord {
   audioPath?: string;
   sourceMeta: VideoMetadata;
   config: CutConfig;
+  fixedTitle?: string;
+  fixedThumbnailFilename?: string;
+  fixedThumbnailUpdatedAt?: number;
   status: 'queued' | 'processing' | 'completed' | 'failed';
   stage: ProcessingStageInfo;
   batchStats: BatchStats;
@@ -284,6 +295,9 @@ export interface StagedVideoSource {
   sourceUrl?: string;
   filePath: string;
   fileSha256?: string;
+  fixedTitle?: string;
+  fixedThumbnailFilename?: string;
+  fixedThumbnailUpdatedAt?: number;
   metadata: VideoMetadata;
   createdAt: string;
 }

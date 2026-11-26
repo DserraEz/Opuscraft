@@ -363,8 +363,8 @@ async function main() {
       timestampSec: tMid,
       width: 1080,
       height: 1920,
-      yStartFrac: 0.72,
-      yEndFrac: 0.94,
+      yStartFrac: 0.25,
+      yEndFrac: 0.48,
       xMarginFrac: 0.08,
       workDir,
     });
